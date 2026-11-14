@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the installer medium's extra boot menu pieces into /efi (copied to the
 # ESP by mkosi.repart/00-esp.conf, not part of /usr):
-# - EFI/MOCS/<uki>.extra.d/install.addon.efi: cmdline addon that turns the
+# - EFI/MCOS/<uki>.extra.d/install.addon.efi: cmdline addon that turns the
 #   plain UKI into the installer. Only the medium has it, so installed systems
 #   (which get just the UKI via bootctl link) never show an installer entry.
 # - EFI/tools/hdboot.efi: "Boot from hard disk".
@@ -9,14 +9,14 @@
 # en_US) into /usr/lib/locale.
 set -e
 
-# Keep in sync with the language menu in mkosi.extra/usr/libexec/mocs/console-setup
+# Keep in sync with the language menu in mkosi.extra/usr/libexec/mcos/console-setup
 mkdir -p "$DESTDIR/usr/lib/locale"
 for l in en_GB de_DE de_CH fr_FR es_ES it_IT nl_NL pt_PT pl_PL cs_CZ sv_SE da_DK nb_NO; do
     localedef --no-archive --prefix="$DESTDIR" -i "$l" -f UTF-8 "$l.UTF-8"
 done
 
 out="$DESTDIR/efi/EFI"
-mkdir -p "$out/MOCS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d" "$out/tools"
+mkdir -p "$out/MCOS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d" "$out/tools"
 
 # The medium's /usr is pinned by partition label: an installed system of the
 # same version has identical verity partition UUIDs, which would otherwise make
@@ -27,7 +27,7 @@ sed -e "s/@ID@/$IMAGE_ID/g" -e "s/@VERSION@/$IMAGE_VERSION/g" "$SRCDIR/bootmenu/
 ukify build \
     --stub=/usr/lib/systemd/boot/efi/addonx64.efi.stub \
     --cmdline=@/tmp/installer.cmdline \
-    --output="$out/MOCS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d/install.addon.efi"
+    --output="$out/MCOS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d/install.addon.efi"
 
 efiinc=/usr/include/efi
 efilib=$(dirname "$(find /usr/lib* -name 'crt0-efi-x86_64.o' | head -n1)")

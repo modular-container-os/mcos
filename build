@@ -2,7 +2,7 @@
 # Build the Modular Container OS ISO in a container (docker/Dockerfile): the only thing
 # needed on the host is Docker. The build is offline and installs only the packages
 # of the package set that mkosi.sandbox/etc/zypp/repos.d/mkosi.repo names, from the
-# local package folder (MOCS_MIRROR_DIR, default mirror/; see ./fetch-packages and
+# local package folder (MCOS_MIRROR_DIR, default mirror/; see ./fetch-packages and
 # docs/package-mirror.md).
 #
 # Usage: ./build [MKOSI-OPTION...]   e.g. ./build --image-version=0.4
@@ -51,7 +51,7 @@ repo=mkosi.sandbox/etc/zypp/repos.d/mkosi.repo
 id=$(sed -n 's|^baseurl=file:///mirror/\([^/]*\)/*$|\1|p' "$repo" 2>/dev/null)
 [[ -n $id ]] || { echo "$repo names no package set (baseurl=file:///mirror/<id>): run ./fetch-packages first." >&2; exit 1; }
 [[ -d $MIRROR_DIR/$id ]] || {
-    echo "Package set $id is not in the package folder $MIRROR_DIR (MOCS_MIRROR_DIR):" \
+    echo "Package set $id is not in the package folder $MIRROR_DIR (MCOS_MIRROR_DIR):" \
         "restore it from its tarball, or run ./fetch-packages --snapshot=${id#tw-}." >&2
     exit 1
 }
@@ -66,11 +66,11 @@ in_container none ro "mkosi.output mkosi.cache mkosi.pkgcache" '
     check_lock "$id"
     mkosi --tools-tree= --workspace-directory=/workspace \
         --local-mirror="file:///mirror/$id" \
-        --environment=MOCS_PACKAGES="$id" \
+        --environment=MCOS_PACKAGES="$id" \
         --manifest-format=json \
         "$@" -f build || exit
 
-    manifest=$(ls -t mkosi.output/mocs-*.manifest | head -n1)
+    manifest=$(ls -t mkosi.output/mcos-*.manifest | head -n1)
     if ! diff=$(diff <(manifest_packages "/mirror/$id/manifest.json") <(manifest_packages "$manifest")); then
         echo "$diff" >&2
         die "The packages of $manifest differ from $id/manifest.json (< fetch, > build). Changed Packages=? Then run ./fetch-packages."

@@ -22,7 +22,7 @@ Environment=TERM=linux
 ExecStartPre=-/usr/bin/udevadm settle --timeout=30
 # No systemd status lines ("Starting ...") drawn over the dialogs meanwhile
 ExecStartPre=-/usr/bin/kill -s RTMIN+21 1
-ExecStart=/usr/libexec/mocs/firstboot
+ExecStart=/usr/libexec/mcos/firstboot
 ExecStopPost=-/usr/bin/kill -s RTMIN+20 1
 StandardOutput=tty
 StandardInput=tty

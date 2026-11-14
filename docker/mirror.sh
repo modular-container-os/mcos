@@ -24,7 +24,7 @@ write_lock() {
 # check_lock ID: /mirror/ID/rpms/ holds exactly the RPMs of /mirror/ID/lock
 check_lock() {
     local dir=/mirror/$1 extra
-    [[ -f $dir/lock ]] || die "$1/lock not found in the package folder (MOCS_MIRROR_DIR, default mirror/). Restore $1 from its tarball, or run ./fetch-packages --snapshot=${1#tw-}."
+    [[ -f $dir/lock ]] || die "$1/lock not found in the package folder (MCOS_MIRROR_DIR, default mirror/). Restore $1 from its tarball, or run ./fetch-packages --snapshot=${1#tw-}."
     [[ -d $dir/repodata ]] || die "$dir/repodata not found"
     echo "Checking $(wc -l <"$dir/lock") packages of $dir against its lock"
     (cd "$dir" && awk '{ print $2 "  " $3 }' lock | sha256sum --check --quiet --strict) ||

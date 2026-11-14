@@ -19,7 +19,7 @@ medium_disk() {
 }
 
 find_uki() {
-    local disk esp mnt=/run/mocs-esp f
+    local disk esp mnt=/run/mcos-esp f
 
     # lsblk takes partition types/labels from the udev database
     udevadm settle --timeout=30 || true
@@ -42,10 +42,10 @@ find_uki() {
     fi
 
     . /usr/lib/os-release
-    for f in "$mnt"/EFI/MOCS/"${IMAGE_ID}"_*.efi; do
+    for f in "$mnt"/EFI/MCOS/"${IMAGE_ID}"_*.efi; do
         [[ -f $f ]] && { echo "$f"; return 0; }
     done
-    echo "No UKI found in $esp:/EFI/MOCS/." >&2
+    echo "No UKI found in $esp:/EFI/MCOS/." >&2
     return 1
 }
 
@@ -107,7 +107,7 @@ args=("$@")
 target=
 if [[ -t 0 ]] && ((${#args[@]} == 0)); then
     # Keyboard layout, language, timezone (carried over to the installed system)
-    /usr/libexec/mocs/console-setup
+    /usr/libexec/mcos/console-setup
     # systemd-sysinstall takes the locale from its environment (keymap and
     # timezone from /etc)
     if [[ -r /etc/locale.conf ]]; then

@@ -1,12 +1,12 @@
 # Sourced by ../build and ../fetch-packages (from the project directory): the
-# mocs-builder container (Dockerfile) that both run in.
+# mcos-builder container (Dockerfile) that both run in.
 
-IMAGE=mocs-builder
+IMAGE=mcos-builder
 
-# The local package folder (docs/package-mirror.md): MOCS_MIRROR_DIR, by default
+# The local package folder (docs/package-mirror.md): MCOS_MIRROR_DIR, by default
 # mirror/ in the project (not in git). It holds one folder per package set,
 # <id>/, and is mounted at /mirror in the container.
-MIRROR_DIR=$(realpath -m "${MOCS_MIRROR_DIR:-mirror}")
+MIRROR_DIR=$(realpath -m "${MCOS_MIRROR_DIR:-mirror}")
 
 # ensure_image REFRESH: build the container image if it's missing, or again if
 # REFRESH is 1 (same result while the Dockerfile's snapshot is still online)
@@ -35,7 +35,7 @@ in_container() {
     local network=$1 mirror=$2 paths=$3 script=$4
     shift 4
     local run=(docker run --rm --privileged --network="$network"
-        --volume "$PWD:/work" --volume mocs-workspace:/workspace --workdir /work
+        --volume "$PWD:/work" --volume mcos-workspace:/workspace --workdir /work
         --env OWNER="$(id -u):$(id -g)" --env CHOWN="$paths"
         --env BUILDER_IMAGE="$(docker image inspect --format '{{.Id}}' "$IMAGE")")
     if [[ -n $mirror ]]; then

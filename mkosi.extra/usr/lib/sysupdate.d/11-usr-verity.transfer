@@ -1,5 +1,5 @@
 # /usr verity partition of the A/B pair, written from the installer
-# medium by mocs-update (which copies the medium's partitions to files in the transfer
+# medium by mcos-update (which copies the medium's partitions to files in the transfer
 # source directory first). The label carries the version; each UKI pins its
 # /usr by these labels (systemd.verity_usr_*=PARTLABEL=..., see mkosi.conf).
 [Transfer]

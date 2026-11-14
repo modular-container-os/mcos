@@ -1,9 +1,9 @@
 [Unit]
 Description=Reboot after a failed health check of a new Modular Container OS version
-Documentation=file:/usr/libexec/mocs/boot-failed
+Documentation=file:/usr/libexec/mcos/boot-failed
 DefaultDependencies=no
 
 [Service]
 Type=oneshot
-ExecStart=/usr/libexec/mocs/boot-failed
+ExecStart=/usr/libexec/mcos/boot-failed
 StandardOutput=journal+console

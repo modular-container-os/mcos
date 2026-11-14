@@ -3,7 +3,7 @@
 # user, network (NetworkManager; hostname can be set in nmtui), NTP server, and a
 # final "setup complete" confirmation. root stays
 # locked; the administrator is in wheel, which has passwordless sudo
-# (/usr/etc/sudoers.d/50-mocs-wheel).
+# (/usr/etc/sudoers.d/50-mcos-wheel).
 # Runs once (ConditionFirstBoot=yes) after NetworkManager is up, before the
 # login prompts.
 set -u
@@ -140,7 +140,7 @@ ntp_configure_address() {
         printf '[Time]\nNTP=%s\n' "$NTP_SERVER" > "$conf_file"
 
         dialog --infobox "Checking NTP server $NTP_SERVER..." 3 60
-        /usr/libexec/mocs/ntp-test "$NTP_SERVER" && break
+        /usr/libexec/mcos/ntp-test "$NTP_SERVER" && break
         "${D[@]}" --title "NTP validation" --msgbox "\nServer could not be validated. Try again." 7 50 >/dev/null
     done
 

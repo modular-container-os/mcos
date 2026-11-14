@@ -33,10 +33,10 @@ sed -i \
     /usr/lib/os-release
 
 # The package set the image was built from (set by ./build and ./fetch-packages),
-# shown by mocs-update --status
-if [ -n "${MOCS_PACKAGES:-}" ]; then
-    sed -i '/^MOCS_PACKAGES=/d' /usr/lib/os-release
-    echo "MOCS_PACKAGES=$MOCS_PACKAGES" >> /usr/lib/os-release
+# shown by mcos-update --status
+if [ -n "${MCOS_PACKAGES:-}" ]; then
+    sed -i '/^MCOS_PACKAGES=/d' /usr/lib/os-release
+    echo "MCOS_PACKAGES=$MCOS_PACKAGES" >> /usr/lib/os-release
 fi
 
 # Server: boot to multi-user (text console), not graphical.target, and always
@@ -53,9 +53,9 @@ for f in profile bash.bashrc inputrc; do
 done
 
 # git only tracks the executable bit, sudo expects this
-chmod 0440 /usr/etc/sudoers.d/50-mocs-wheel
+chmod 0440 /usr/etc/sudoers.d/50-mcos-wheel
 
 # Console login banner: Modular Container OS instead of openSUSE's (the network
 # addresses snippet 70-network.issue stays).
 rm -f /usr/lib/issue.d/10-openSUSE.issue
-printf 'Welcome to Modular Container OS %s - Kernel \\r (\\l).\n\n' "$IMAGE_VERSION" > /usr/lib/issue.d/10-mocs.issue
+printf 'Welcome to Modular Container OS %s - Kernel \\r (\\l).\n\n' "$IMAGE_VERSION" > /usr/lib/issue.d/10-mcos.issue

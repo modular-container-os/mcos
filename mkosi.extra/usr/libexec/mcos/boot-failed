@@ -1,6 +1,6 @@
 #!/bin/bash
 # OnFailure= of systemd-boot-check-no-failures.service, which only runs on
-# boot-counted boots, i.e. of a new version installed by mocs-update: reboot,
+# boot-counted boots, i.e. of a new version installed by mcos-update: reboot,
 # so that systemd-boot tries it again, or after the last try falls back to the
 # previous version.
 # systemd-boot keeps counting an entry that has no tries left when it is booted
@@ -8,7 +8,7 @@
 # administrator instead of rebooting in a loop.
 set -u
 
-TRIES=3 # mocs-update: bootctl link --tries-left=3
+TRIES=3 # mcos-update: bootctl link --tries-left=3
 var=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 path=$(tail -c +5 "$var" 2>/dev/null | tr -d '\0')
 

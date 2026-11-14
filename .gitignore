@@ -10,6 +10,6 @@
 /mkosi.tools.manifest
 __pycache__/
 
-# Default local package folder (MOCS_MIRROR_DIR, docs/package-mirror.md): never
+# Default local package folder (MCOS_MIRROR_DIR, docs/package-mirror.md): never
 # in git. Git has only the pointer, mkosi.sandbox/etc/zypp/repos.d/mkosi.repo.
 /mirror/

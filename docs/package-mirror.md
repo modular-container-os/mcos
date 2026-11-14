@@ -5,20 +5,20 @@ end ([Next steps](#5-next-steps)).
 
 ## 1. Goal
 
-A MOCS version is built from a fixed, stored package set. Fetching packages
+A MCOS version is built from a fixed, stored package set. Fetching packages
 (online) and building the image (offline) are separate steps. The package set has
 an ID (`tw-<snapshot>`) that is recorded in git (the build's repository file) and
-in the image (`MOCS_PACKAGES=` in `/usr/lib/os-release`). The packages themselves
+in the image (`MCOS_PACKAGES=` in `/usr/lib/os-release`). The packages themselves
 are never in git.
 
 ```bash
 ./fetch-packages                    # online: latest snapshot → <package folder>/tw-<snapshot>/
 ./fetch-packages --snapshot=20261111
 ./build                             # offline: only the packages of the set the repository file names
-MOCS_MIRROR_DIR=/srv/mocs-packages ./fetch-packages   # package folder somewhere else
+MCOS_MIRROR_DIR=/srv/mcos-packages ./fetch-packages   # package folder somewhere else
 ```
 
-**Package folder:** `MOCS_MIRROR_DIR`, by default `mirror/` in the project (ignored
+**Package folder:** `MCOS_MIRROR_DIR`, by default `mirror/` in the project (ignored
 by git as a whole). It holds one folder per package set, `<id>/`, and both scripts
 mount it at `/mirror` in the container, so nothing in git depends on where it is on
 the host.
@@ -67,13 +67,13 @@ commit (`/opt/mkosi` in the builder container, `MKOSI_COMMIT` in `docker/Dockerf
 ./fetch-packages (online)                                        ./build (offline, --network=none)
 sources/tumbleweed.repo ──► throwaway mkosi build, ──► /mirror/<id>/ ─────► mkosi.sandbox/.../mkosi.repo
   history/<snapshot>        empty package cache        rpms/, repodata/      baseurl=file:///mirror/<id>
-                                                       lock, manifest.json   ──► ISO, MOCS_PACKAGES=<id>
+                                                       lock, manifest.json   ──► ISO, MCOS_PACKAGES=<id>
                                                        keys/, SOURCE
 ```
 
 ### Fetch: `./fetch-packages [--snapshot=yyyymmdd] [--force]`
 
-Runs in the mocs-builder container, with network.
+Runs in the mcos-builder container, with network.
 
 - **Source repository file:** `sources/tumbleweed.repo`, tracked in git. Its
   `baseurl` is the history snapshot (default: `history/latest`). It sets
@@ -109,7 +109,7 @@ Runs in the mocs-builder container, with network.
 ### Build: `./build`
 
 - **Repository file:** `mkosi.sandbox/etc/zypp/repos.d/mkosi.repo`, written by
-  `./fetch-packages`: repository `mocs-mirror`, `baseurl=file:///mirror/<id>`,
+  `./fetch-packages`: repository `mcos-mirror`, `baseurl=file:///mirror/<id>`,
   `repo_gpgcheck=0` (the repodata is made locally and not signed; the lock covers
   it), `pkg_gpgcheck=1` (the RPMs keep their openSUSE signatures),
   `gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openSUSE-Tumbleweed`. The key is
@@ -132,12 +132,12 @@ Runs in the mocs-builder container, with network.
 - **Offline:** the container runs with `docker run --network=none`. Any access to an
   online repository then fails instead of quietly mixing packages. (`./build --shell`
   and `./build --refresh` stay online.)
-- **Check after the build:** the image's manifest (`mkosi.output/mocs-<version>.manifest`)
+- **Check after the build:** the image's manifest (`mkosi.output/mcos-<version>.manifest`)
   must list the same packages and versions as `<id>/manifest.json`; if
   `Packages=` changed, run `./fetch-packages` again.
-- **ID in the image:** `MOCS_PACKAGES=<id>` in `/usr/lib/os-release`
+- **ID in the image:** `MCOS_PACKAGES=<id>` in `/usr/lib/os-release`
   (`mkosi.postinst.chroot`, ID passed with `--environment=`), shown by
-  `mocs-update --status`.
+  `mcos-update --status`.
 
 ### Builder container
 
@@ -148,7 +148,7 @@ Runs in the mocs-builder container, with network.
   `./build --refresh` and `./fetch-packages`.
 - The snapshot disappears after about 3 weeks, after which the Dockerfile can no
   longer be built. A release therefore also keeps the built image:
-  `docker save mocs-builder | zstd > mocs-builder-<version>.tar.zst`
+  `docker save mcos-builder | zstd > mcos-builder-<version>.tar.zst`
   (`zstd -dc … | docker load` restores it).
 
 ### Git and releases
@@ -157,7 +157,7 @@ Runs in the mocs-builder container, with network.
 - Not in git: the package folder, including each set's `lock`, `SOURCE`,
   `manifest.json` and `keys/`; they travel with the set. `mirror/` is ignored.
 - A release is the git tag, plus next to the ISO a tarball of the package set
-  (`tar -C "${MOCS_MIRROR_DIR:-mirror}" -cf - <id> | zstd > mocs-packages-<id>.tar.zst`)
+  (`tar -C "${MCOS_MIRROR_DIR:-mirror}" -cf - <id> | zstd > mcos-packages-<id>.tar.zst`)
   and the builder image. Unpacking the set into any package folder and loading the
   builder image on another host gives the same build offline.
 
@@ -169,17 +169,17 @@ Runs in the mocs-builder container, with network.
   (image, build overlay and initrd: gcc, gnu-efi-devel, kernel-default,
   filesystem, openSUSE-release are all there). Every package in the manifest has its RPM.
 - `./build` with `--network=none` succeeds. zypper sees only the repository
-  `MOCS packages tw-20261111`, and the main image and the default initrd both
+  `MCOS packages tw-20261111`, and the main image and the default initrd both
   import the key from the sandbox tree. The image manifest (221 packages) equals the
   fetch manifest.
 - A second `./build` on the same ID gives identical package versions.
 - A second fetch of the same snapshot into a package folder outside the project
-  (`MOCS_MIRROR_DIR`) gives a byte-identical `lock`, and `./build` from that folder
+  (`MCOS_MIRROR_DIR`) gives a byte-identical `lock`, and `./build` from that folder
   succeeds offline.
 - The lock check stops the build before mkosi runs when a checksum differs, when
   there is an RPM that isn't in the lock, or when the set the repository file names
   isn't in the package folder.
-- The ISO's `/usr/lib/os-release` has `MOCS_PACKAGES=tw-20261111`.
+- The ISO's `/usr/lib/os-release` has `MCOS_PACKAGES=tw-20261111`.
 - With `keeppackages=0`, the local repository leaves no copies in `mkosi.pkgcache/`.
 - Not tested yet: install and update in a VM (see below).
 
@@ -195,7 +195,7 @@ Runs in the mocs-builder container, with network.
 ## 6. Leap / SLES: out for now
 
 - **Why:** Leap 16.0 ships systemd 257.13 (checked 2026-11-14), and its packages are
-  mostly SLES 16 binaries. MOCS needs systemd >= 261 for systemd-sysinstall,
+  mostly SLES 16 binaries. MCOS needs systemd >= 261 for systemd-sysinstall,
   sysupdate partition transfers, `bootctl link` with boot counting, and
   `systemd.image_filter`.
 - Also missing in Leap 16.0: systemd-ukify, gnu-efi, veritysetup.

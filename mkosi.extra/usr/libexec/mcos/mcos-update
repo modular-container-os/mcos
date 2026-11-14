@@ -1,5 +1,5 @@
 #!/bin/bash
-# mocs-update: update the installed Modular Container OS from an attached installer
+# mcos-update: update the installed Modular Container OS from an attached installer
 # medium (the Modular Container OS ISO in the VM's DVD drive, or the ISO written to a
 # USB stick), A/B style:
 # - The other /usr slot is freed (its boot entries removed, its partitions
@@ -9,19 +9,19 @@
 #   Partition labels carry the version.
 # - The medium's UKI is added with "bootctl link" (like systemd-sysinstall does)
 #   with 3 boot tries: if the new version doesn't come up healthy
-#   (systemd-boot-check-no-failures, mocs-boot-failed reboots), systemd-boot
+#   (systemd-boot-check-no-failures, mcos-boot-failed reboots), systemd-boot
 #   falls back to the previous version.
 #
-# Usage: mocs-update [--yes]    update from the attached medium (--yes: no
+# Usage: mcos-update [--yes]    update from the attached medium (--yes: no
 #                               questions, no reboot)
-#        mocs-update --rollback make the other installed version the default
-#        mocs-update --status   show the installed versions
+#        mcos-update --rollback make the other installed version the default
+#        mcos-update --status   show the installed versions
 set -u
 
 export TERM=${TERM:-linux}
 . /usr/lib/os-release
 D=(dialog --stdout --backtitle "$PRETTY_NAME - update")
-WORK=/var/tmp/mocs-update
+WORK=/var/tmp/mcos-update
 LOADER_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 
@@ -62,7 +62,7 @@ ask() {
     return $rc
 }
 
-((EUID == 0)) || { echo "Please run as root: sudo mocs-update $*" >&2; exit 1; }
+((EUID == 0)) || { echo "Please run as root: sudo mcos-update $*" >&2; exit 1; }
 
 # --- Boot entries ---
 
@@ -75,7 +75,7 @@ selected_entry() {
 # "ID OS-VERSION TRIES-LEFT DEFAULT" of our Type #1 entries (bootctl names them
 # <IMAGE_ID>-commit_<commit>.<version>), newest first. TRIES-LEFT is "-" for an
 # entry without boot counting (blessed), 0 for one that failed to start.
-mocs_entries() {
+mcos_entries() {
     bootctl list --no-pager 2>/dev/null | awk -v prefix="$IMAGE_ID-" '
         $1 == "type:" { id = ""; left = "-"; def = 0 }
         $1 == "title:" { def = /\(default\)/ }
@@ -97,7 +97,7 @@ same_entry() {
 if [[ $mode == status ]]; then
     current=$(selected_entry)
     echo "Running: $PRETTY_NAME"
-    echo "Packages: ${MOCS_PACKAGES:-unknown}"
+    echo "Packages: ${MCOS_PACKAGES:-unknown}"
     echo "Installed versions:"
     while read -r id version left def; do
         state=()
@@ -111,7 +111,7 @@ if [[ $mode == status ]]; then
         printf '  %-8s' "$version"
         printf '%s, ' "${state[@]}" | sed 's/, $//'
         echo
-    done < <(mocs_entries)
+    done < <(mcos_entries)
     exit 0
 fi
 
@@ -127,10 +127,10 @@ if [[ $mode == rollback ]]; then
         other_failed=0
         [[ $left == 0 ]] && other_failed=1
         break
-    done < <(mocs_entries)
+    done < <(mcos_entries)
     [[ -n $other ]] || die "There is no other installed version to roll back to."
     ((other_failed)) &&
-        die "Modular Container OS $other_version failed to start, it can't be the default.\n\nTo try it again, attach its installer medium and run mocs-update."
+        die "Modular Container OS $other_version failed to start, it can't be the default.\n\nTo try it again, attach its installer medium and run mcos-update."
     ask "Make Modular Container OS $other_version the default and boot it?" --defaultno ||
         exit 0
     bootctl set-default "$other" || die "Could not set the default boot entry."
@@ -183,7 +183,7 @@ while read -r path label pkname; do
 done < <(lsblk -pnro PATH,PARTLABEL,PKNAME | awk 'NF == 3')
 
 [[ -n $medium ]] ||
-    die "No Modular Container OS installer medium found.\n\nAttach the Modular Container OS ISO (or USB stick) of the new version and run mocs-update again."
+    die "No Modular Container OS installer medium found.\n\nAttach the Modular Container OS ISO (or USB stick) of the new version and run mcos-update again."
 
 # /usr slot partitions of the system disk: "NUMBER LABEL"
 slots() {
@@ -197,24 +197,24 @@ newer "$version" "$IMAGE_VERSION" ||
 # Already done, waiting for the reboot? (Not if that version failed to start:
 # then it is written again.)
 if [[ $(slots | awk -v v="${IMAGE_ID}_$version" '$2 == v || $2 == v "_verity" || $2 == v "_verity_sig"' | wc -l) == 3 ]] &&
-    mocs_entries | awk -v v="$version" '$2 == v && $3 != "0" { f = 1 } END { exit !f }'; then
+    mcos_entries | awk -v v="$version" '$2 == v && $3 != "0" { f = 1 } END { exit !f }'; then
     msg "Modular Container OS $version is already installed and boots next.\n\nDetach the installer medium and reboot to activate it."
     exit 0
 fi
 
 note=
-mocs_entries | awk -v v="$version" '$2 == v && $3 == "0" { f = 1 } END { exit !f }' &&
-    note="\n\nNote: $version is installed already, but failed to start (see mocs-update --status); it is written again."
+mcos_entries | awk -v v="$version" '$2 == v && $3 == "0" { f = 1 } END { exit !f }' &&
+    note="\n\nNote: $version is installed already, but failed to start (see mcos-update --status); it is written again."
 ask "Update Modular Container OS $IMAGE_VERSION to version $version?\n\nThe new version becomes the default at the next boot; $IMAGE_VERSION stays installed as fallback.$note" ||
     exit 0
 
 # The medium's ESP has the UKI
 esp_part=$(lsblk -pnro PATH,PARTTYPE "$medium" | awk -v t="$ESP_TYPE" 'tolower($2) == t { print $1; exit }')
 [[ -n $esp_part ]] || die "No EFI system partition on $medium."
-mounted=/run/mocs-update-esp
+mounted=/run/mcos-update-esp
 mkdir -p "$mounted"
 mount -o ro "$esp_part" "$mounted" || { mounted=; die "Could not mount $esp_part."; }
-uki=$mounted/EFI/MOCS/${IMAGE_ID}_$version.efi
+uki=$mounted/EFI/MCOS/${IMAGE_ID}_$version.efi
 [[ -f $uki ]] || die "Kernel image ${uki#"$mounted"} not found on $medium."
 
 # Copy the partitions to files for systemd-sysupdate:
@@ -255,7 +255,7 @@ while read -r id _; do
     same_entry "$id" "$current" && continue
     echo "Removing boot entry $id"
     bootctl unlink "$id" >/dev/null || echo "Warning: could not remove boot entry $id" >&2
-done < <(mocs_entries)
+done < <(mcos_entries)
 while read -r partn label; do
     [[ $label == _empty || $label == "${IMAGE_ID}_$IMAGE_VERSION" || $label == "${IMAGE_ID}_${IMAGE_VERSION}_verity" ||
         $label == "${IMAGE_ID}_${IMAGE_VERSION}_verity_sig" ]] && continue
@@ -271,9 +271,9 @@ systemd-sysupdate --transfer-source="$WORK" --no-pager update "$version" ||
 rm -rf "$WORK"
 
 echo "Installing kernel image ${uki##*/}"
-# (3 tries: see TRIES in /usr/libexec/mocs/boot-failed)
+# (3 tries: see TRIES in /usr/libexec/mcos/boot-failed)
 bootctl link --entry-token=os-image-id --tries-left=3 "$uki" ||
-    die "Could not install the boot entry for $version. Run mocs-update again."
+    die "Could not install the boot entry for $version. Run mcos-update again."
 # systemd-boot orders entries by sort-key, then machine-id, then version. The
 # entry systemd-sysinstall created has no machine-id (the installer's is
 # transient), so one with a machine-id would sort after it despite the newer
