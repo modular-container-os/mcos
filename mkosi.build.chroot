@@ -1,0 +1,45 @@
+#!/bin/sh
+# Builds the installer medium's extra boot menu pieces into /efi (copied to the
+# ESP by mkosi.repart/00-esp.conf, not part of /usr):
+# - EFI/MOCS/<uki>.extra.d/install.addon.efi: cmdline addon that turns the
+#   plain UKI into the installer. Only the medium has it, so installed systems
+#   (which get just the UKI via bootctl link) never show an installer entry.
+# - EFI/tools/hdboot.efi: "Boot from hard disk".
+# It also compiles the installer's languages (glibc-locale-base only ships
+# en_US) into /usr/lib/locale.
+set -e
+
+# Keep in sync with the language menu in mkosi.extra/usr/libexec/mocs/console-setup
+mkdir -p "$DESTDIR/usr/lib/locale"
+for l in en_GB de_DE de_CH fr_FR es_ES it_IT nl_NL pt_PT pl_PL cs_CZ sv_SE da_DK nb_NO; do
+    localedef --no-archive --prefix="$DESTDIR" -i "$l" -f UTF-8 "$l.UTF-8"
+done
+
+out="$DESTDIR/efi/EFI"
+mkdir -p "$out/MOCS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d" "$out/tools"
+
+# The medium's /usr is pinned by partition label: an installed system of the
+# same version has identical verity partition UUIDs, which would otherwise make
+# the installer use (and block) the target disk's /usr.
+sed -e "s/@ID@/$IMAGE_ID/g" -e "s/@VERSION@/$IMAGE_VERSION/g" "$SRCDIR/bootmenu/installer.cmdline" |
+    tr '\n' ' ' > /tmp/installer.cmdline
+
+ukify build \
+    --stub=/usr/lib/systemd/boot/efi/addonx64.efi.stub \
+    --cmdline=@/tmp/installer.cmdline \
+    --output="$out/MOCS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d/install.addon.efi"
+
+efiinc=/usr/include/efi
+efilib=$(dirname "$(find /usr/lib* -name 'crt0-efi-x86_64.o' | head -n1)")
+lds=$(find /usr/lib* -name 'elf_x86_64_efi.lds' | head -n1)
+
+cd "$(mktemp -d)"
+gcc -I"$efiinc" -I"$efiinc/x86_64" -I"$efiinc/protocol" \
+    -std=gnu11 -O2 -Wall -Werror -fpic -ffreestanding -fshort-wchar -fno-stack-protector \
+    -fno-strict-aliasing -mno-red-zone -maccumulate-outgoing-args -DEFI_FUNCTION_WRAPPER \
+    -c "$SRCDIR/bootmenu/hdboot.c" -o hdboot.o
+ld -nostdlib -znocombreloc -shared -Bsymbolic -T "$lds" -L "$efilib" \
+    "$efilib/crt0-efi-x86_64.o" hdboot.o -o hdboot.so -lefi -lgnuefi
+objcopy -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym \
+    -j .rel -j .rela -j '.rel.*' -j '.rela.*' -j .reloc \
+    -O efi-app-x86_64 --subsystem=10 hdboot.so "$out/tools/hdboot.efi"

@@ -1,0 +1,11 @@
+root=tmpfs mount.usr=dissect rw
+rd.systemd.mask=systemd-repart.service systemd.mask=systemd-repart.service
+systemd.mask=boot.automount systemd.mask=boot.mount systemd.mask=efi.automount systemd.mask=efi.mount
+systemd.mask=systemd-boot-random-seed.service
+systemd.unit=system-install.target
+systemd.mask=systemd-firstboot.service
+systemd.debug_shell=tty9
+systemd.image_policy=esp=unprotected:usr=signed:=ignore
+systemd.image_filter=usr=@ID@-media_*:usr-verity=@ID@-media_*:usr-verity-sig=@ID@-media_*
+systemd.verity_usr_data=PARTLABEL=@ID@-media_@VERSION@
+systemd.verity_usr_hash=PARTLABEL=@ID@-media_@VERSION@_verity

@@ -1,0 +1,89 @@
+#!/bin/bash
+# Live installer: pick keyboard layout, language and timezone from menus.
+# The choices are written to /etc, from where systemd-sysinstall carries them
+# over to the installed system (firstboot.* credentials).
+set -u
+
+export TERM=${TERM:-linux}
+# dialog needs a UTF-8 locale for the language names (Français, Čeština, ...)
+export LANG=C.UTF-8
+D=(dialog --stdout --backtitle "Modular Container OS installer")
+
+# Curated lists (tag, description). The languages are compiled into the image
+# by mkosi.build.chroot; keep both in sync.
+keymaps=(
+    us             "English (US)"
+    gb             "English (UK)"
+    de             "German"
+    de-nodeadkeys  "German, no dead keys"
+    ch             "Swiss German"
+    fr             "French"
+    es             "Spanish"
+    it             "Italian"
+    nl             "Dutch"
+    pt             "Portuguese"
+    pl             "Polish"
+    cz             "Czech"
+    se             "Swedish"
+    dk             "Danish"
+    no             "Norwegian"
+)
+locales=(
+    en_US.UTF-8    "English (United States)"
+    en_GB.UTF-8    "English (United Kingdom)"
+    de_DE.UTF-8    "Deutsch (Deutschland)"
+    de_CH.UTF-8    "Deutsch (Schweiz)"
+    fr_FR.UTF-8    "Français (France)"
+    es_ES.UTF-8    "Español (España)"
+    it_IT.UTF-8    "Italiano (Italia)"
+    nl_NL.UTF-8    "Nederlands (Nederland)"
+    pt_PT.UTF-8    "Português (Portugal)"
+    pl_PL.UTF-8    "Polski (Polska)"
+    cs_CZ.UTF-8    "Čeština (Česko)"
+    sv_SE.UTF-8    "Svenska (Sverige)"
+    da_DK.UTF-8    "Dansk (Danmark)"
+    nb_NO.UTF-8    "Norsk bokmål (Norge)"
+)
+timezones=(
+    UTC                  "Coordinated Universal Time"
+    Europe/Berlin        "Germany"
+    Europe/Vienna        "Austria"
+    Europe/Zurich        "Switzerland"
+    Europe/London        "United Kingdom"
+    Europe/Dublin        "Ireland"
+    Europe/Paris         "France"
+    Europe/Brussels      "Belgium"
+    Europe/Amsterdam     "Netherlands"
+    Europe/Madrid        "Spain"
+    Europe/Rome          "Italy"
+    Europe/Lisbon        "Portugal"
+    Europe/Warsaw        "Poland"
+    Europe/Prague        "Czechia"
+    Europe/Stockholm     "Sweden"
+    Europe/Copenhagen    "Denmark"
+    Europe/Oslo          "Norway"
+    Europe/Helsinki      "Finland"
+    America/New_York     "US Eastern"
+    America/Chicago      "US Central"
+    America/Denver       "US Mountain"
+    America/Los_Angeles  "US Pacific"
+)
+
+# menu <title> <default> <tag> <description>...
+menu() {
+    local title=$1 default=$2
+    shift 2
+    "${D[@]}" --default-item "$default" --menu "$title" 0 0 0 "$@" || echo "$default"
+}
+
+keymap=$(menu "Keyboard layout" us "${keymaps[@]}")
+printf 'KEYMAP=%s\n' "$keymap" > /etc/vconsole.conf
+systemctl restart systemd-vconsole-setup.service
+
+locale=$(menu "Language" en_US.UTF-8 "${locales[@]}")
+printf 'LANG=%s\n' "$locale" > /etc/locale.conf
+
+timezone=$(menu "Timezone" UTC "${timezones[@]}")
+ln -sf "../usr/share/zoneinfo/$timezone" /etc/localtime
+
+clear

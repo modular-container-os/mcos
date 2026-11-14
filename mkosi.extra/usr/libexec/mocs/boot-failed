@@ -1,0 +1,21 @@
+#!/bin/bash
+# OnFailure= of systemd-boot-check-no-failures.service, which only runs on
+# boot-counted boots, i.e. of a new version installed by mocs-update: reboot,
+# so that systemd-boot tries it again, or after the last try falls back to the
+# previous version.
+# systemd-boot keeps counting an entry that has no tries left when it is booted
+# anyway (picked in the boot menu, or pinned as default): then stay up for the
+# administrator instead of rebooting in a loop.
+set -u
+
+TRIES=3 # mocs-update: bootctl link --tries-left=3
+var=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+path=$(tail -c +5 "$var" 2>/dev/null | tr -d '\0')
+
+# Boot loader entry renamed for this boot to <name>+<left>-<done>.conf
+if [[ $path =~ \+[0-9]+-([0-9]+)\.conf$ ]] && ((BASH_REMATCH[1] > TRIES)); then
+    echo "Health check failed (failed units); this version has no boot tries left, not rebooting."
+    exit 0
+fi
+echo "Health check failed (failed units); rebooting to retry or fall back to the previous version."
+systemctl reboot

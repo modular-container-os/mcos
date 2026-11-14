@@ -1,0 +1,148 @@
+#!/bin/bash
+# Fetch the packages of a Modular Container OS build into the local package
+# folder, <package folder>/<id>/, and point ./build at it (see
+# docs/package-mirror.md). Needs internet access; ./build then installs only
+# from that folder, offline.
+#
+# Usage: [MOCS_MIRROR_DIR=DIR] ./fetch-packages [--snapshot=YYYYMMDD] [--force]
+#   MOCS_MIRROR_DIR  the package folder (default: mirror/ in the project, not in git)
+#   --snapshot=      Tumbleweed history snapshot (default: the latest one)
+#   --force          fetch again if tw-<snapshot> exists already
+#
+# It runs a full, throwaway mkosi build in the build container against
+# sources/tumbleweed.repo with an empty package cache, so the image, the build
+# overlay and the default initrd resolve exactly as in a real build, and keeps
+# the downloaded RPMs in <id>/ (ID tw-<snapshot>):
+#   rpms/, repodata/     the repository ./build installs from
+#   lock                 NEVRA, sha256 and file of each RPM
+#   manifest.json        the fetch build's mkosi manifest
+#   keys/, SOURCE        signing keys; where, when and with what it was fetched
+# Then it writes the build's repository file
+# mkosi.sandbox/etc/zypp/repos.d/mkosi.repo (with the keys next to it), the only
+# pointer to the package set: baseurl=file:///mirror/<id>.
+set -eu
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+usage() {
+    sed -n '2,/^set -eu/{/^#/s/^# \{0,1\}//p}' "$0"
+}
+
+# On the host: run this script again in the build container, with network
+if [[ ${MOCS_IN_CONTAINER-} != 1 ]]; then
+    for arg in "$@"; do
+        case $arg in
+            --snapshot=* | --force) ;;
+            -h | --help) usage; exit 0 ;;
+            *) echo "Unknown option: $arg" >&2; exit 2 ;;
+        esac
+    done
+    . docker/common.sh
+    ensure_image 0
+    echo "Package folder: $MIRROR_DIR"
+    in_container default rw "/mirror mkosi.sandbox" 'MOCS_IN_CONTAINER=1 ./fetch-packages "$@"' "$@"
+    exit
+fi
+
+. docker/mirror.sh
+
+snapshot=
+force=0
+for arg in "$@"; do
+    case $arg in
+        --snapshot=*) snapshot=${arg#*=} ;;
+        --force) force=1 ;;
+    esac
+done
+
+if [[ -z $snapshot ]]; then
+    snapshot=$(curl -fsS https://download.opensuse.org/history/latest) ||
+        die "Could not get the latest snapshot from download.opensuse.org"
+fi
+[[ $snapshot =~ ^[0-9]{8}$ ]] || die "Not a snapshot date (YYYYMMDD): $snapshot"
+
+id=tw-$snapshot
+url=https://download.opensuse.org/history/$snapshot/tumbleweed/repo/oss
+dst=/mirror/$id
+tmp=/mirror/.fetch-$id
+
+[[ -e $dst ]] && ! ((force)) && die "$id exists already in the package folder (--force fetches it again)"
+
+rm -rf "$tmp"
+mkdir -p "$tmp"/{sandbox/etc/zypp/repos.d,sandbox/etc/pki/rpm-gpg,pkgcache,cache,output} \
+    "$tmp"/new/{rpms,keys}
+sed "s/@SNAPSHOT@/$snapshot/g" sources/tumbleweed.repo >"$tmp/sandbox/etc/zypp/repos.d/mkosi.repo"
+cp sources/keys/* "$tmp/sandbox/etc/pki/rpm-gpg/"
+
+# --sandbox-tree= first: drop mkosi.sandbox/ (the build's repository file)
+echo "Fetching the packages of a build from $url"
+mkosi --tools-tree= --workspace-directory=/workspace \
+    --sandbox-tree= --sandbox-tree="$tmp/sandbox" \
+    --package-cache-directory="$tmp/pkgcache" \
+    --cache-directory="$tmp/cache" \
+    --output-directory="$tmp/output" \
+    --manifest-format=json \
+    --environment=MOCS_PACKAGES="$id" \
+    -f build
+
+find "$tmp/pkgcache" -name '*.rpm' -exec mv -t "$tmp/new/rpms" {} +
+compgen -G "$tmp/new/rpms/*.rpm" >/dev/null || die "The build left no packages in its package cache"
+manifests=("$tmp"/output/mocs-*.manifest)
+[[ ${#manifests[@]} == 1 && -f ${manifests[0]} ]] || die "Expected one manifest in $tmp/output"
+cp "${manifests[0]}" "$tmp/new/manifest.json"
+cp sources/keys/* "$tmp/new/keys/"
+write_lock "$tmp/new" >"$tmp/new/lock"
+
+# Every package of the image must be in the folder
+missing=$(LC_ALL=C comm -23 \
+    <(manifest_packages "$tmp/new/manifest.json" | awk '{ print $1 "-" $2 "." $3 }' | LC_ALL=C sort) \
+    <(awk '{ n = $1; sub(/-0:/, "-", n); print n }' "$tmp/new/lock" | LC_ALL=C sort))
+[[ -z $missing ]] || die "Packages of the image that were not downloaded:"$'\n'"$missing"
+
+# Repodata timestamps from the snapshot date, not the fetch time
+createrepo_c --quiet --revision="$(date -u -d "$snapshot" +%s)" --set-timestamp-to-revision "$tmp/new"
+
+cat >"$tmp/new/SOURCE" <<EOF
+snapshot=$snapshot
+url=$url
+fetched=$(date -u +%FT%TZ)
+builder=$BUILDER_IMAGE (Tumbleweed $(. /etc/os-release && echo "$VERSION_ID"))
+mkosi=$(git -C /opt/mkosi rev-parse HEAD)
+EOF
+
+rm -rf "$dst"
+mv "$tmp/new" "$dst"
+rm -rf "$tmp"
+
+# The build's repository: only the local folder, mounted at /mirror wherever it
+# is. mkosi bind-mounts it into its package manager sandbox (--local-mirror= in
+# ./build); the keys must be in the sandbox tree itself, mkosi looks for them
+# before that mount exists.
+keys=(sources/keys/*)
+mkdir -p "${REPO_FILE%/*}" mkosi.sandbox/etc/pki/rpm-gpg
+cp "${keys[@]}" mkosi.sandbox/etc/pki/rpm-gpg/
+{
+    cat <<EOF
+# Generated by ./fetch-packages (see docs/package-mirror.md): the build installs
+# only from this package set in the local package folder (MOCS_MIRROR_DIR, mounted
+# at /mirror). mkosi writes its own repositories only when this file is missing.
+# The repodata is generated locally and so not signed (<id>/lock covers it); the
+# packages keep their openSUSE signatures.
+[mocs-mirror]
+name=MOCS packages $id
+baseurl=file:///mirror/$id
+type=rpm-md
+enabled=1
+autorefresh=0
+keeppackages=0
+repo_gpgcheck=0
+pkg_gpgcheck=1
+EOF
+    prefix=gpgkey=
+    for k in "${keys[@]}"; do
+        echo "${prefix}file:///etc/pki/rpm-gpg/${k##*/}"
+        prefix="       "
+    done
+} >"$REPO_FILE"
+
+echo "Fetched $(wc -l <"$dst/lock") packages ($(du -sh "$dst" | cut -f1)) as $id; $REPO_FILE points to it"

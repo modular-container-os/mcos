@@ -1,0 +1,100 @@
+#!/usr/bin/python3 -I
+# Fix up *.iso outputs for Hyper-V:
+# - pad to a multiple of 2048 bytes and move the GPT backup header to the new
+#   end (repart --size=auto leaves a trailing 512-byte sector; Hyper-V rejects
+#   such ISOs with 0x80070570),
+# - make the ISO 9660 volume span the whole image (see fix_volume_size()).
+# Runs outside of the tools tree (on the host, or in the ./build container), so
+# this avoids depending on sfdisk.
+import os
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+SECTOR = 512
+CD_SECTOR = 2048
+
+
+def fix_volume_size(path: Path) -> None:
+    # repart's ISO 9660 volume only spans its own descriptors (~21 blocks), while
+    # the El Torito entry has SectorCount=0 and points at the ESP at block 512.
+    # EDK2-based firmware (Hyper-V) then sizes the boot image as
+    # VolSpaceSize - Lba, which underflows, and skips the DVD. Make the volume
+    # span the whole image so the boot image runs to the end of the medium.
+    blocks = path.stat().st_size // CD_SECTOR
+    with path.open("r+b") as f:
+        f.seek(16 * CD_SECTOR)
+        pvd = bytearray(f.read(CD_SECTOR))
+        if pvd[0] != 1 or pvd[1:6] != b"CD001":
+            return
+        if struct.unpack_from("<I", pvd, 80)[0] == blocks:
+            return
+        struct.pack_into("<I", pvd, 80, blocks)
+        struct.pack_into(">I", pvd, 84, blocks)
+        f.seek(16 * CD_SECTOR)
+        f.write(pvd)
+    print(f"{path}: ISO 9660 volume space size set to {blocks} blocks")
+
+
+def fix(path: Path) -> None:
+    size = path.stat().st_size
+    if size % CD_SECTOR == 0:
+        return
+
+    with path.open("r+b") as f:
+        f.seek(SECTOR)
+        hdr = bytearray(f.read(SECTOR))
+        if hdr[:8] != b"EFI PART":
+            print(f"{path}: no GPT with 512-byte sectors, not touching it", file=sys.stderr)
+            return
+
+        hdr_size = struct.unpack_from("<I", hdr, 12)[0]
+        old_backup = struct.unpack_from("<Q", hdr, 32)[0]
+        n_entries, entry_size = struct.unpack_from("<II", hdr, 80)
+        entries_sectors = (n_entries * entry_size + SECTOR - 1) // SECTOR
+
+        f.seek(2 * SECTOR)
+        entries = f.read(entries_sectors * SECTOR)
+
+        new_size = (size + CD_SECTOR - 1) // CD_SECTOR * CD_SECTOR
+        new_backup = new_size // SECTOR - 1
+
+        # Clear the old backup header, then grow the file.
+        f.seek(old_backup * SECTOR)
+        f.write(b"\0" * SECTOR)
+        f.truncate(new_size)
+
+        def write_header(buf: bytearray, current: int, alternate: int, entries_lba: int) -> None:
+            struct.pack_into("<QQ", buf, 24, current, alternate)
+            struct.pack_into("<Q", buf, 72, entries_lba)
+            struct.pack_into("<I", buf, 16, 0)
+            struct.pack_into("<I", buf, 16, zlib.crc32(bytes(buf[:hdr_size])))
+            f.seek(current * SECTOR)
+            f.write(buf)
+
+        backup = bytearray(hdr)
+        backup_entries_lba = new_backup - entries_sectors
+        f.seek(backup_entries_lba * SECTOR)
+        f.write(entries)
+        write_header(backup, new_backup, 1, backup_entries_lba)
+        write_header(hdr, 1, new_backup, 2)
+
+        # Protective MBR entry covers the whole disk.
+        f.seek(0)
+        mbr = bytearray(f.read(SECTOR))
+        for i in range(4):
+            off = 446 + 16 * i
+            if mbr[off + 4] == 0xEE:
+                struct.pack_into("<I", mbr, off + 12, min(new_backup, 0xFFFFFFFF))
+        f.seek(0)
+        f.write(mbr)
+
+    print(f"{path}: padded {size} -> {new_size} bytes, GPT backup at LBA {new_backup}")
+
+
+outdir = Path(os.environ["OUTPUTDIR"])
+for iso in sorted(outdir.glob("*.iso")):
+    if not iso.is_symlink():
+        fix(iso)
+        fix_volume_size(iso)

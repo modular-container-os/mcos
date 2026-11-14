@@ -1,0 +1,33 @@
+[Unit]
+Description=Modular Container OS first boot: administrator user, network, NTP
+ConditionFirstBoot=yes
+ConditionPathIsReadWrite=/etc
+# Not on the live installer (root=tmpfs)
+ConditionKernelCommandLine=!root=tmpfs
+
+# nmcli/nmtui (and hostnamed, for the hostname in nmtui) need D-Bus and a
+# running NetworkManager; the login prompts wait until setup is done.
+Wants=NetworkManager.service
+After=NetworkManager.service dbus.service systemd-hostnamed.socket systemd-user-sessions.service
+Before=getty@tty1.service serial-getty@ttyS0.service getty.target
+# Wait for udev (see ExecStartPre): while the graphics driver takes the console
+# over from the EFI framebuffer it is briefly 80x25, and dialogs drawn in that
+# window stay clipped.
+After=systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=TERM=linux
+ExecStartPre=-/usr/bin/udevadm settle --timeout=30
+# No systemd status lines ("Starting ...") drawn over the dialogs meanwhile
+ExecStartPre=-/usr/bin/kill -s RTMIN+21 1
+ExecStart=/usr/libexec/mocs/firstboot
+ExecStopPost=-/usr/bin/kill -s RTMIN+20 1
+StandardOutput=tty
+StandardInput=tty
+StandardError=tty
+TTYReset=yes
+
+[Install]
+WantedBy=multi-user.target

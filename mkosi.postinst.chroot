@@ -1,0 +1,61 @@
+#!/bin/sh
+# /etc (including ld.so.conf.d/ and ld.so.cache) is not part of the image, so
+# libraries in extra linker directories are invisible at runtime. Link them
+# into /usr/lib64 where the dynamic linker finds them by default. Most
+# importantly zlib-ng-compat's libz.so.1, without which kmod (and so module
+# loading by modprobe, udev and PID 1) fails.
+set -e
+
+for conf in /etc/ld.so.conf.d/*.conf; do
+    [ -e "$conf" ] || continue
+    grep -v '^[[:space:]]*\(#\|$\)' "$conf" | while read -r dir; do
+        case "$dir" in
+            /usr/lib64|/usr/lib|/lib64|/lib) continue ;;
+        esac
+        [ -d "$dir" ] || continue
+
+        for lib in "$dir"/*.so.*; do
+            [ -e "$lib" ] || continue
+            name=${lib##*/}
+            [ -e "/usr/lib64/$name" ] && continue
+            # Relative link when the directory is below /usr/lib64
+            ln -s "${lib#/usr/lib64/}" "/usr/lib64/$name"
+            echo "Linked /usr/lib64/$name -> ${lib#/usr/lib64/}"
+        done
+    done
+done
+
+# Name the OS (boot menu titles, console banner). ID= stays opensuse-tumbleweed
+# so tools keep recognizing the distribution.
+sed -i \
+    -e "s/^NAME=.*/NAME=\"Modular Container OS\"/" \
+    -e "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Modular Container OS $IMAGE_VERSION\"/" \
+    /usr/lib/os-release
+
+# The package set the image was built from (set by ./build and ./fetch-packages),
+# shown by mocs-update --status
+if [ -n "${MOCS_PACKAGES:-}" ]; then
+    sed -i '/^MOCS_PACKAGES=/d' /usr/lib/os-release
+    echo "MOCS_PACKAGES=$MOCS_PACKAGES" >> /usr/lib/os-release
+fi
+
+# Server: boot to multi-user (text console), not graphical.target, and always
+# offer a login on tty1 (not left to presets, which only apply to /etc).
+ln -sf multi-user.target /usr/lib/systemd/system/default.target
+mkdir -p /usr/lib/systemd/system/getty.target.wants
+ln -sf ../getty@.service /usr/lib/systemd/system/getty.target.wants/getty@tty1.service
+
+# Keep openSUSE's shell start-up files (installed to /etc, which the image
+# doesn't ship) as factory defaults; tmpfiles copies them to /etc at boot.
+for f in profile bash.bashrc inputrc; do
+    install -D -m 0644 "/etc/$f" "/usr/share/factory/etc/$f"
+    echo "Factory /etc/$f: $(wc -l < "/etc/$f") lines"
+done
+
+# git only tracks the executable bit, sudo expects this
+chmod 0440 /usr/etc/sudoers.d/50-mocs-wheel
+
+# Console login banner: Modular Container OS instead of openSUSE's (the network
+# addresses snippet 70-network.issue stays).
+rm -f /usr/lib/issue.d/10-openSUSE.issue
+printf 'Welcome to Modular Container OS %s - Kernel \\r (\\l).\n\n' "$IMAGE_VERSION" > /usr/lib/issue.d/10-mocs.issue

@@ -1,0 +1,4 @@
+# Modular Container OS: root is locked; the administrator created at first boot is in wheel.
+# Overrides openSUSE's "Defaults targetpw" (asks for root's password) for them.
+Defaults:%wheel !targetpw
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

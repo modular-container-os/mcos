@@ -1,0 +1,17 @@
+#!/bin/sh
+# Boot menu of the installer medium. The plain UKI sits in /EFI/MOCS/ (outside
+# the auto-scanned /EFI/Linux/, see mkosi.repart/00-esp.conf); its
+# install.addon.efi (mkosi.build.chroot) makes it boot the installer.
+set -e
+
+mkdir -p "$BUILDROOT/efi/loader/entries"
+cat > "$BUILDROOT/efi/loader/entries/mocs-install.conf" <<ENTRY
+title    Install Modular Container OS $IMAGE_VERSION
+sort-key 1-install
+uki      /EFI/MOCS/${IMAGE_ID}_${IMAGE_VERSION}.efi
+ENTRY
+cat > "$BUILDROOT/efi/loader/entries/mocs-hdboot.conf" <<ENTRY
+title    Boot from hard disk
+sort-key 2-hdboot
+efi      /EFI/tools/hdboot.efi
+ENTRY
