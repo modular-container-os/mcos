@@ -1,9 +1,5 @@
-# Sourced in the container by ../build and ../fetch-packages: the local package
-# folder, mounted at /mirror, with one folder per package set, /mirror/<id>/
-# (see docs/package-mirror.md).
-
-# The build's repository file, the only pointer to the package set
-REPO_FILE=mkosi.sandbox/etc/zypp/repos.d/mkosi.repo
+# Sourced in the container by ../build.sh and ../prepare.sh: the build folder,
+# mounted at /mirror (see docs/package-mirror.md).
 
 die() {
     echo "Error: $*" >&2
@@ -21,16 +17,16 @@ write_lock() {
     done | LC_ALL=C sort
 }
 
-# check_lock ID: /mirror/ID/rpms/ holds exactly the RPMs of /mirror/ID/lock
+# check_lock: /mirror/rpms/ holds exactly the RPMs of /mirror/lock
 check_lock() {
-    local dir=/mirror/$1 extra
-    [[ -f $dir/lock ]] || die "$1/lock not found in the package folder (MCOS_MIRROR_DIR, default mirror/). Restore $1 from its tarball, or run ./fetch-packages --snapshot=${1#tw-}."
-    [[ -d $dir/repodata ]] || die "$dir/repodata not found"
-    echo "Checking $(wc -l <"$dir/lock") packages of $dir against its lock"
+    local dir=/mirror extra
+    [[ -f $dir/lock ]] || die "lock not found in the build folder: make it with ./prepare.sh"
+    [[ -d $dir/repodata ]] || die "repodata/ not found in the build folder"
+    echo "Checking $(wc -l <"$dir/lock") packages of the build folder against its lock"
     (cd "$dir" && awk '{ print $2 "  " $3 }' lock | sha256sum --check --quiet --strict) ||
-        die "The packages in $dir don't match its lock"
+        die "The packages in the build folder don't match its lock"
     extra=$(cd "$dir" && LC_ALL=C comm -13 <(awk '{ print $3 }' lock | LC_ALL=C sort) <(ls rpms/*.rpm | LC_ALL=C sort))
-    [[ -z $extra ]] || die "Packages in $dir that are not in its lock:"$'\n'"$extra"
+    [[ -z $extra ]] || die "Packages in the build folder that are not in its lock:"$'\n'"$extra"
 }
 
 # manifest_packages MANIFEST: "name version arch" of each package of a mkosi JSON

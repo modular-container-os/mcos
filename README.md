@@ -7,35 +7,36 @@ with systemd-boot and a unified kernel image (UEFI only), has a read-only, signe
 
 ## Build
 
-All you need is Docker. The build runs in a container, see `docker/Dockerfile`.
-It installs only packages from a pinned package set in a local package folder,
-so the same set gives the same image (see [docs/package-mirror.md](docs/package-mirror.md)).
+All you need is Docker. A build takes two steps, both in a container (see
+`docker/Dockerfile`), around one **build folder** that holds everything the build
+needs (see [docs/package-mirror.md](docs/package-mirror.md)):
 
 ```bash
-./fetch-packages
-./build
+./prepare.sh /srv/mcos/next
+./build.sh /srv/mcos/next
 ```
 
-`./fetch-packages` (online) downloads the packages of the latest Tumbleweed
-snapshot into `tw-<snapshot>/` in the package folder, and points the build's
-repository file `mkosi.sandbox/etc/zypp/repos.d/mkosi.repo` to it;
-`--snapshot=YYYYMMDD` picks another snapshot. `./build` then runs offline and checks
-the package set against its `lock` first. The package folder is `mirror/` in the
-project (not in git), or `MCOS_MIRROR_DIR=/some/dir` for both scripts.
+`./prepare.sh DIR` (online) builds the builder image from the latest Tumbleweed
+packages (`https://download.opensuse.org/tumbleweed/repo/oss/`), downloads the
+latest packages of the image into `DIR`, and saves the builder image there as
+`builder.tar.gz`. `DIR` must be empty; `--force` replaces an earlier build folder.
+
+`./build.sh DIR` (offline) loads the builder image from `DIR`, checks the packages
+against `DIR/lock`, and builds the ISO from those packages only. The same folder
+gives the same image, also on another host.
 
 The ISO ends up in `mkosi.output/mcos-<version>.iso`. The version is
 `ImageVersion=` in `mkosi.conf`.
 
-- `./build --image-version=1.0.0` builds another version.
-- `./build --refresh` first rebuilds the container image (pinned in `docker/Dockerfile`: base image digest and `SNAPSHOT=`).
-- `./build --shell` opens a shell in the build container.
+- `./build.sh DIR --image-version=1.0.0` builds another version.
+- `./build.sh --shell DIR` opens a shell in the build container.
 
-Other options are passed on to mkosi. Internet access is needed only to build the
-container image (`--refresh`) and for `./fetch-packages`.
+Other options are passed on to mkosi. Internet access is needed only for
+`./prepare.sh`.
 
 ### Signing key
 
-`/usr` is signed with `mkosi.key` / `mkosi.crt`. `./build` generates them on the
+`/usr` is signed with `mkosi.key` / `mkosi.crt`. `./build.sh` generates them on the
 first run. They are not in git, so keep a backup and use the same key for all
 releases.
 
@@ -64,9 +65,9 @@ and after 3 failed tries falls back to the previous version.
 
 | Path | Content |
 | --- | --- |
-| `build`, `docker/` | Container build |
-| `fetch-packages`, `sources/` | Fetching the packages, their upstream repository and signing key |
-| `mkosi.sandbox/` | Repository file of the build: which package set it uses |
+| `build.sh`, `docker/` | Container build |
+| `prepare.sh`, `sources/` | Preparing a build folder: the packages, their upstream repository and signing key, the builder image |
+| `mkosi.sandbox/` | Repository file of the build: the build folder at `/mirror` |
 | `docs/` | Design notes |
 | `mkosi.conf`, `mkosi.*` | Image definition and build scripts |
 | `mkosi.repart/` | Partitions of the ISO |

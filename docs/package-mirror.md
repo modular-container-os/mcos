@@ -1,36 +1,32 @@
-# Pinned packages: the local package folder
+# Pinned packages: the build folder
 
 Roadmap step 3. Status: implemented for openSUSE Tumbleweed. Open items are at the
 end ([Next steps](#5-next-steps)).
 
 ## 1. Goal
 
-A MCOS version is built from a fixed, stored package set. Fetching packages
-(online) and building the image (offline) are separate steps. The package set has
-an ID (`tw-<snapshot>`) that is recorded in git (the build's repository file) and
-in the image (`MCOS_PACKAGES=` in `/usr/lib/os-release`). The packages themselves
-are never in git.
+A MCOS version is built from a fixed, stored package set and a stored builder
+image, together in one **build folder**. Preparing it (online) and building the
+image (offline) are separate steps. The package set has an ID (`tw-<version>`,
+the version of `openSUSE-release`, i.e. the Tumbleweed snapshot it was taken
+from) that is recorded in the folder and in the image (`MCOS_PACKAGES=` in
+`/usr/lib/os-release`). Neither the packages nor the builder image are in git.
 
 ```bash
-./fetch-packages                    # online: latest snapshot → <package folder>/tw-<snapshot>/
-./fetch-packages --snapshot=20261111
-./build                             # offline: only the packages of the set the repository file names
-MCOS_MIRROR_DIR=/srv/mcos-packages ./fetch-packages   # package folder somewhere else
+./prepare.sh /srv/mcos/next          # online: latest Tumbleweed → build folder
+./build.sh /srv/mcos/next            # offline: only the packages and builder image of that folder
+./prepare.sh --force /srv/mcos/next  # replace an earlier build folder
 ```
-
-**Package folder:** `MCOS_MIRROR_DIR`, by default `mirror/` in the project (ignored
-by git as a whole). It holds one folder per package set, `<id>/`, and both scripts
-mount it at `/mirror` in the container, so nothing in git depends on where it is on
-the host.
 
 Decisions:
 
-- Package sources are own repository files in `mkosi.sandbox/etc/zypp/repos.d/`.
-- A separate script, `./fetch-packages`, fetches the RPMs into a local folder and
-  writes the repository file, the only pointer to the latest package set; the build
-  uses only that folder.
-- The package folder is not part of git (it may live elsewhere later).
-- The builder container is pinned too.
+- Packages come from the latest `https://download.opensuse.org/tumbleweed/repo/oss/`,
+  never from history snapshots. Pinning is done by storing, not by URL.
+- `./prepare.sh DIR` builds the builder image, fetches the RPMs into `DIR` and saves
+  the builder image there; `./build.sh DIR` uses only that folder.
+- The build's repository file is static and points to `/mirror`, where `./build.sh`
+  mounts the folder: git doesn't say which package set is used, the folder does.
+- Build folders are not part of git (they can live anywhere).
 - Leap and SLES are out for now, until they ship systemd 261 ([section 6](#6-leap--sles-out-for-now)).
 
 ## 2. How packages got into the build before (mkosi commit 78362ba)
@@ -59,129 +55,145 @@ commit (`/opt/mkosi` in the builder container, `MKOSI_COMMIT` in `docker/Dockerf
 - **No pin:** every build took the latest Tumbleweed.
 - **Tumbleweed history:** `download.opensuse.org/history/<yyyymmdd>/tumbleweed/repo/oss`
   holds only about 3 weeks (20 snapshots, 20261021 to 20261111 on 2026-11-14).
-  `Snapshot=` alone is therefore not a lasting pin, which is why the RPMs are stored.
+  `Snapshot=` alone is therefore not a lasting pin. The first version of this design
+  fetched from those snapshots; now `./prepare.sh` takes the latest packages and the
+  build folder stores them, so snapshots aren't used at all.
 
 ## 3. Design
 
 ```
-./fetch-packages (online)                                        ./build (offline, --network=none)
-sources/tumbleweed.repo ──► throwaway mkosi build, ──► /mirror/<id>/ ─────► mkosi.sandbox/.../mkosi.repo
-  history/<snapshot>        empty package cache        rpms/, repodata/      baseurl=file:///mirror/<id>
-                                                       lock, manifest.json   ──► ISO, MCOS_PACKAGES=<id>
-                                                       keys/, SOURCE
+./prepare.sh DIR (online)                                            ./build.sh DIR (offline, --network=none)
+docker/Dockerfile ──► mcos-builder:prepare (latest repo/oss) ─┐       docker load DIR/builder.tar.gz
+sources/tumbleweed.repo ──► throwaway mkosi build in it, ─────┼─► DIR/  ──► mcos-builder:<id>
+  tumbleweed/repo/oss       empty package cache               │  rpms/, repodata/   mounted ro at /mirror
+                                                              │  lock, manifest.json, keys/   mkosi.repo: baseurl=file:///mirror
+                            docker save mcos-builder:<id> ────┘  SOURCE, builder.tar.gz       ──► ISO, MCOS_PACKAGES=<id>
 ```
 
-### Fetch: `./fetch-packages [--snapshot=yyyymmdd] [--force]`
+### Build folder
 
-Runs in the mcos-builder container, with network.
+| File | Content |
+| --- | --- |
+| `rpms/*.rpm`, `repodata/` | the repository the build installs from (`createrepo_c`, timestamps set to the Tumbleweed version) |
+| `lock` | one line per RPM, `name-epoch:version-release.arch sha256 rpms/<file>` |
+| `manifest.json` | the fetch build's mkosi manifest |
+| `keys/` | the packages' signing keys |
+| `SOURCE` | `id=`, `url=`, `fetched=` (date), `builder_image=` (image ID), `builder_os=`, `mkosi=` (commit), `builder_sha256=` |
+| `builder.tar.gz` | `docker save` of `mcos-builder:<id>` (gzip, which `docker load` reads without extra tools) |
 
-- **Source repository file:** `sources/tumbleweed.repo`, tracked in git. Its
-  `baseurl` is the history snapshot (default: `history/latest`). It sets
-  `keeppackages=1` and `gpgcheck=1`, with `gpgkey=file:///etc/pki/rpm-gpg/…`; the
-  key comes from `sources/keys/` (`RPM-GPG-KEY-openSUSE-Tumbleweed`, fingerprint
-  `AD48 5664 E901 B867 051A B15F 35A2 F86E 29B7 00A4`, the same as the snapshot's
-  `repomd.xml.key`).
-- **Resolution: mkosi does it.** The script runs a full `mkosi build` with
-  - its own sandbox tree holding the source repository file as `mkosi.repo` and the
-    key: `--sandbox-tree= --sandbox-tree=<tmp>/sandbox`. The empty value first
-    resets the list, so the project's `mkosi.sandbox/` (the build's repository
-    file) is not used. Without it, both trees are copied in, `mkosi.sandbox/` first;
-  - a new, empty package cache, cache and output directory (`.fetch-<id>/` in the package folder);
-  - `--manifest-format=json`.
+**ID:** `tw-<version of openSUSE-release>`, for example `tw-20261113`. The version of
+Tumbleweed's release package is the snapshot date, so the ID says which Tumbleweed
+state the folder holds even though it was fetched from the moving `repo/oss`.
 
-  The image, the build overlay and the initrd then resolve exactly as in a real
-  build. Afterwards the cache holds all the RPMs; the built image is discarded. A
-  separate list for `zypper --download-only` would slowly drift away from mkosi's
-  implicit packages and the initrd list.
-- **Output `<id>/` in the package folder:**
-  - `rpms/*.rpm`, plus `repodata/` from `createrepo_c` (timestamps set to the
-    snapshot date)
-  - `keys/`
-  - `manifest.json`: the fetch build's mkosi manifest. The script checks that every
-    package in it has an RPM in the folder.
-  - `lock`: one line per RPM, `name-epoch:version-release.arch sha256 rpms/<file>`
-  - `SOURCE`: snapshot, URL, date of the fetch, builder image ID and its snapshot,
-    mkosi commit
-- **ID:** `tw-<snapshot>`, for example `tw-20261111`.
-- Finally it writes the build's repository file with the keys. That file is the
-  only pointer to the package set; there is no separate ID file.
+### Prepare: `./prepare.sh [--force] DIR`
 
-### Build: `./build`
+1. **Builder image:** `docker build --pull --no-cache` of `docker/Dockerfile`, tagged
+   `mcos-builder:prepare`. Always fresh, because "latest" moves.
+2. **Fetch**, in that image with network, `DIR` mounted read-write at `/mirror`:
+   - **Source repository file:** `sources/tumbleweed.repo`, tracked in git,
+     `baseurl=https://download.opensuse.org/tumbleweed/repo/oss/`, `keeppackages=1`,
+     `gpgcheck=1`, with `gpgkey=file:///etc/pki/rpm-gpg/…`; the key comes from
+     `sources/keys/` (`RPM-GPG-KEY-openSUSE-Tumbleweed`, fingerprint
+     `AD48 5664 E901 B867 051A B15F 35A2 F86E 29B7 00A4`).
+   - **Resolution: mkosi does it.** A full `mkosi build` with its own sandbox tree
+     holding the source repository file as `mkosi.repo` and the key
+     (`--sandbox-tree= --sandbox-tree=<tmp>/sandbox`; the empty value first resets
+     the list, so the project's `mkosi.sandbox/` is not used), a new, empty package
+     cache, cache and output directory (`DIR/.prepare/`), and `--manifest-format=json`.
+     The image, the build overlay and the initrd then resolve exactly as in a real
+     build. Afterwards the cache holds all the RPMs; the built image is discarded. A
+     separate list for `zypper --download-only` would slowly drift away from mkosi's
+     implicit packages and the initrd list.
+   - It checks that every package of the manifest has an RPM, writes `lock`,
+     `repodata/` and `SOURCE`, and only then moves the result into `DIR` (with
+     `--force` replacing what was there).
+3. **Save:** tags the image `mcos-builder:<id>`, saves it as `DIR/builder.tar.gz` and
+   adds its sha256 to `SOURCE`.
 
-- **Repository file:** `mkosi.sandbox/etc/zypp/repos.d/mkosi.repo`, written by
-  `./fetch-packages`: repository `mcos-mirror`, `baseurl=file:///mirror/<id>`,
-  `repo_gpgcheck=0` (the repodata is made locally and not signed; the lock covers
-  it), `pkg_gpgcheck=1` (the RPMs keep their openSUSE signatures),
-  `gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openSUSE-Tumbleweed`. The key is
-  copied to `mkosi.sandbox/etc/pki/rpm-gpg/`.
+`DIR` must be empty or missing. `--force` replaces only a folder that has `SOURCE`
+and `lock` (an earlier build folder), never an arbitrary non-empty directory.
+
+### Build: `./build.sh DIR [MKOSI-OPTION...]`
+
+- **Builder image:** checks `DIR/builder.tar.gz` against `builder_sha256=` in
+  `SOURCE`, `docker load`s it and runs `mcos-builder:<id>`. It is never built here.
+- **Repository file:** `mkosi.sandbox/etc/zypp/repos.d/mkosi.repo`, static and tracked:
+  repository `mcos-mirror`, `baseurl=file:///mirror`, `repo_gpgcheck=0` (the repodata
+  is made locally and not signed; the lock covers it), `pkg_gpgcheck=1` (the RPMs
+  keep their openSUSE signatures),
+  `gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openSUSE-Tumbleweed`, the key in
+  `mkosi.sandbox/etc/pki/rpm-gpg/`.
 - **Folder visible in the sandbox:** mkosi's package manager sandbox does not see
   `/work` or `/mirror` (only `/usr`, an `/etc` overlay with the sandbox tree, `/home`
-  read-only …, `mkosi/run.py`, `sandbox_cmd()`). `./build` therefore passes
-  `--local-mirror=file:///mirror/<id>`, and mkosi bind-mounts that path
-  read-only (`mkosi/installer/__init__.py`, `mounts()`). The project's `mkosi.repo`
-  still wins, because mkosi's own file is only written when none exists. With
-  `LocalMirror=` set, mkosi also skips its own key lookup.
+  read-only …, `mkosi/run.py`, `sandbox_cmd()`). `./build.sh` therefore passes
+  `--local-mirror=file:///mirror`, and mkosi bind-mounts that path read-only
+  (`mkosi/installer/__init__.py`, `mounts()`). The project's `mkosi.repo` still wins,
+  because mkosi's own file is only written when none exists. With `LocalMirror=`
+  set, mkosi also skips its own key lookup.
 - **Key location:** `fetch_gpgkeys()` checks the `gpgkey=file://` paths in a sandbox
   *without* that mount, so the key has to be in the sandbox tree (`/etc/pki/rpm-gpg/`),
   not under `/mirror/`. No `RepositoryKeyCheck=no` is needed.
 - **Initrd:** `SandboxTrees=` and `LocalMirror=` have universal scope, so the default
   initrd sub-image uses the same repository file and mount.
-- **Which ID:** the `baseurl` of the repository file. `./build` checks that this set
-  is in the package folder (mounted read-only) and checks every RPM against its
-  `lock` (same files, same sha256), and stops on a mismatch.
+- **Lock check:** before mkosi runs, every RPM is checked against `lock` (same files,
+  same sha256); the build stops on a mismatch.
 - **Offline:** the container runs with `docker run --network=none`. Any access to an
-  online repository then fails instead of quietly mixing packages. (`./build --shell`
-  and `./build --refresh` stay online.)
+  online repository then fails instead of quietly mixing packages. (`./build.sh --shell`
+  stays online.)
 - **Check after the build:** the image's manifest (`mkosi.output/mcos-<version>.manifest`)
-  must list the same packages and versions as `<id>/manifest.json`; if
-  `Packages=` changed, run `./fetch-packages` again.
+  must list the same packages and versions as `DIR/manifest.json`; if `Packages=`
+  changed, prepare a new folder.
 - **ID in the image:** `MCOS_PACKAGES=<id>` in `/usr/lib/os-release`
   (`mkosi.postinst.chroot`, ID passed with `--environment=`), shown by
   `mcos-update --status`.
 
 ### Builder container
 
-- **Base image:** pinned by digest, `opensuse/tumbleweed@sha256:…` in `docker/Dockerfile`.
-- **Packages:** installed from a Tumbleweed history snapshot (`ARG SNAPSHOT=`) with
-  `zypper dup --allow-downgrade` instead of an unpinned `zypper dup`.
-- That snapshot is independent from the package set. To move both, change `SNAPSHOT=`, run
-  `./build --refresh` and `./fetch-packages`.
-- The snapshot disappears after about 3 weeks, after which the Dockerfile can no
-  longer be built. A release therefore also keeps the built image:
-  `docker save mcos-builder | zstd > mcos-builder-<version>.tar.zst`
-  (`zstd -dc … | docker load` restores it).
+- **Base image:** `opensuse/tumbleweed:latest`, `zypper dup` against the latest
+  `repo/oss` only (all other repositories removed). Not pinned by digest: the pin is
+  the saved image in the build folder.
+- **mkosi:** pinned by commit (`MKOSI_COMMIT` in `docker/Dockerfile`).
+- Builder image and package set come from the same `./prepare.sh` run, so they are
+  (nearly always) the same Tumbleweed state; `SOURCE` records both
+  (`builder_os=`, `id=`).
 
 ### Git and releases
 
-- Tracked: `sources/` and `mkosi.sandbox/` (the repository file names the package set).
-- Not in git: the package folder, including each set's `lock`, `SOURCE`,
-  `manifest.json` and `keys/`; they travel with the set. `mirror/` is ignored.
-- A release is the git tag, plus next to the ISO a tarball of the package set
-  (`tar -C "${MCOS_MIRROR_DIR:-mirror}" -cf - <id> | zstd > mcos-packages-<id>.tar.zst`)
-  and the builder image. Unpacking the set into any package folder and loading the
-  builder image on another host gives the same build offline.
+- Tracked: `sources/` and the static `mkosi.sandbox/`.
+- Not in git: build folders. `mirror/` in the project is ignored and a handy place
+  for them.
+- A release is the git tag, plus next to the ISO a tarball of its build folder
+  (`tar -C <parent> -cf - <folder> | zstd > mcos-build-<id>.tar.zst`); it already
+  contains the builder image. Unpacking it anywhere on another host and running
+  `./build.sh` on it gives the same build offline.
 
-## 4. Verified (2026-11-14, snapshot 20261111)
+## 4. Verified
 
-- Builder: `docker/Dockerfile` pinned to the base image digest and snapshot
-  20261111; it builds, with systemd 261.4, and zypper lists only the snapshot repository.
-- `./fetch-packages --snapshot=20261111`: 274 RPMs, 371 MB in `tw-20261111/`
-  (image, build overlay and initrd: gcc, gnu-efi-devel, kernel-default,
-  filesystem, openSUSE-release are all there). Every package in the manifest has its RPM.
-- `./build` with `--network=none` succeeds. zypper sees only the repository
-  `MCOS packages tw-20261111`, and the main image and the default initrd both
-  import the key from the sandbox tree. The image manifest (221 packages) equals the
-  fetch manifest.
-- A second `./build` on the same ID gives identical package versions.
-- A second fetch of the same snapshot into a package folder outside the project
-  (`MCOS_MIRROR_DIR`) gives a byte-identical `lock`, and `./build` from that folder
-  succeeds offline.
-- The lock check stops the build before mkosi runs when a checksum differs, when
-  there is an RPM that isn't in the lock, or when the set the repository file names
-  isn't in the package folder.
-- The ISO's `/usr/lib/os-release` has `MCOS_PACKAGES=tw-20261111`.
+2026-11-14, with the first, snapshot-based version of this design (snapshot 20261111):
+
+- `./fetch-packages --snapshot=20261111`: 274 RPMs, 371 MB (image, build overlay and
+  initrd: gcc, gnu-efi-devel, kernel-default, filesystem, openSUSE-release are all
+  there). Every package in the manifest has its RPM.
+- `./build` with `--network=none` succeeds. zypper sees only the local repository,
+  and the main image and the default initrd both import the key from the sandbox
+  tree. The image manifest (221 packages) equals the fetch manifest.
+- A second build on the same set gives identical package versions; a second fetch of
+  the same snapshot gives a byte-identical `lock`.
+- The lock check stops the build before mkosi runs when a checksum differs or when
+  there is an RPM that isn't in the lock.
 - With `keeppackages=0`, the local repository leaves no copies in `mkosi.pkgcache/`.
-- Not tested yet: install and update in a VM (see below).
+
+2026-11-14, build folder version (latest `repo/oss`, then at Tumbleweed 20261111):
+
+- `./prepare.sh mirror/next`: builder image from `repo/oss` only (`zypper lr` lists
+  just that repository), 274 RPMs, ID `tw-20261111`, folder 523 MB including the
+  160 MB `builder.tar.gz`.
+- With `mcos-builder:tw-20261111` removed, `./build.sh mirror/next` loads it from the
+  folder, passes the lock check, installs only from `MCOS build folder` with
+  `--network=none`, and the image manifest equals the fetch manifest.
+- A changed RPM stops the build at the lock check; a changed `builder.tar.gz` stops
+  it before `docker load`. A non-empty folder that isn't a build folder is refused,
+  also with `--force`.
 
 ## 5. Next steps
 
@@ -189,8 +201,8 @@ Runs in the mcos-builder container, with network.
   Hyper-V test.
 - Later: the docker and RKE2 sysexts (roadmap step 6) take their packages from the
   same folder (add their packages to the fetch build, or a second fetch run).
-- First release with a package set: git tag plus the package set and builder
-  image tarballs (see [Git and releases](#git-and-releases)).
+- First release with a build folder: git tag plus the folder's tarball (see
+  [Git and releases](#git-and-releases)).
 
 ## 6. Leap / SLES: out for now
 

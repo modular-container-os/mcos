@@ -32,7 +32,7 @@ sed -i \
     -e "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Modular Container OS $IMAGE_VERSION\"/" \
     /usr/lib/os-release
 
-# The package set the image was built from (set by ./build and ./fetch-packages),
+# The package set the image was built from (set by ./build.sh),
 # shown by mcos-update --status
 if [ -n "${MCOS_PACKAGES:-}" ]; then
     sed -i '/^MCOS_PACKAGES=/d' /usr/lib/os-release

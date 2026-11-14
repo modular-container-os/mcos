@@ -1,10 +1,10 @@
-# Upstream source of the local package folder (see docs/package-mirror.md).
-# ./fetch-packages fills in @SNAPSHOT@ and puts this file as mkosi.repo into the
-# sandbox tree of its throwaway build, with the keys of sources/keys/ in
-# /etc/pki/rpm-gpg/. History snapshots have no separate update repository.
+# Upstream source of the build folder (see docs/package-mirror.md): always the
+# latest Tumbleweed, no history snapshots. ./prepare.sh puts this file as mkosi.repo
+# into the sandbox tree of its throwaway build, with the keys of sources/keys/ in
+# /etc/pki/rpm-gpg/.
 [tumbleweed]
-name=openSUSE Tumbleweed @SNAPSHOT@
-baseurl=https://download.opensuse.org/history/@SNAPSHOT@/tumbleweed/repo/oss
+name=openSUSE Tumbleweed
+baseurl=https://download.opensuse.org/tumbleweed/repo/oss/
 type=rpm-md
 enabled=1
 autorefresh=0

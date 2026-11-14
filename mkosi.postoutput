@@ -4,7 +4,7 @@
 #   end (repart --size=auto leaves a trailing 512-byte sector; Hyper-V rejects
 #   such ISOs with 0x80070570),
 # - make the ISO 9660 volume span the whole image (see fix_volume_size()).
-# Runs outside of the tools tree (on the host, or in the ./build container), so
+# Runs outside of the tools tree (on the host, or in the ./build.sh container), so
 # this avoids depending on sfdisk.
 import os
 import struct
