@@ -1,5 +1,5 @@
 [Unit]
-Description=Modular Container OS first boot: administrator user, network, NTP
+Description=Modular Container OS first boot: keyboard, language, timezone, administrator user, network, NTP
 ConditionFirstBoot=yes
 ConditionPathIsReadWrite=/etc
 # Not on the live installer (root=tmpfs)

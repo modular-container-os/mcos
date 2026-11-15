@@ -1,13 +1,14 @@
 #!/bin/bash
-# Live installer: pick keyboard layout, language and timezone from menus.
-# The choices are written to /etc, from where systemd-sysinstall carries them
-# over to the installed system (firstboot.* credentials).
+# First boot (called by firstboot): pick keyboard layout, language and timezone
+# from menus. The choices are written to the installed system's /etc; the
+# keyboard layout is active right away.
 set -u
 
 export TERM=${TERM:-linux}
 # dialog needs a UTF-8 locale for the language names (Français, Čeština, ...)
 export LANG=C.UTF-8
-D=(dialog --stdout --backtitle "Modular Container OS installer")
+. /usr/lib/os-release
+D=(dialog --stdout --backtitle "$PRETTY_NAME - first boot setup")
 
 # Curated lists (tag, description). The languages are compiled into the image
 # by mkosi.build.chroot; keep both in sync.

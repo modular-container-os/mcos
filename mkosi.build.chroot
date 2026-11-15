@@ -5,7 +5,7 @@
 #   plain UKI into the installer. Only the medium has it, so installed systems
 #   (which get just the UKI via bootctl link) never show an installer entry.
 # - EFI/tools/hdboot.efi: "Boot from hard disk".
-# It also compiles the installer's languages (glibc-locale-base only ships
+# It also compiles the first-boot setup's languages (glibc-locale-base only ships
 # en_US) into /usr/lib/locale.
 set -e
 

@@ -3,7 +3,8 @@
 # - Passes the UKI explicitly: when booted from CD via El Torito the firmware
 #   device path has no GPT partition, so the stub can't set StubDevicePartUUID
 #   and systemd-sysinstall can't find the running kernel on its own.
-# - Interactively, picks the target disk itself (dialog), and wipes it before
+# - Interactively, asks only for the target disk (dialog; all other questions
+#   are asked at first boot of the installed system), and wipes it before
 #   systemd-sysinstall runs: repartitioning a disk that still has partitions
 #   races with udev re-reading it ("Failed to create new partition: Device or
 #   resource busy" on Hyper-V); on an empty disk it doesn't.
@@ -106,15 +107,8 @@ remove_stale_boot_entries() {
 args=("$@")
 target=
 if [[ -t 0 ]] && ((${#args[@]} == 0)); then
-    # Keyboard layout, language, timezone (carried over to the installed system)
-    /usr/libexec/mcos/console-setup
-    # systemd-sysinstall takes the locale from its environment (keymap and
-    # timezone from /etc)
-    if [[ -r /etc/locale.conf ]]; then
-        . /etc/locale.conf
-        export LANG
-    fi
-
+    # The target disk is the only question here; keyboard layout, language,
+    # timezone and everything else are asked at first boot (mcos-firstboot).
     while :; do
         target=$(choose_disk) || target=
         if [[ -z $target ]]; then

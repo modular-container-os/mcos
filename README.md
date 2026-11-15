@@ -43,8 +43,8 @@ releases.
 ## Install
 
 Boot the ISO on a UEFI machine with Secure Boot off (Hyper-V: Generation 2 VM). The
-installer asks for keyboard layout, language, timezone and target disk, and erases
-that disk. The first boot asks for an administrator user, network and NTP server.
+installer only asks for the target disk, and erases that disk. The first boot asks
+for keyboard layout, language, timezone, an administrator user, network and NTP server.
 root is locked; the administrator has passwordless `sudo`.
 
 ## Update

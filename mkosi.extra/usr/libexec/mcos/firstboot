@@ -1,7 +1,8 @@
 #!/bin/bash
-# First boot of an installed Modular Container OS system (dialog TUI): administrator
-# user, network (NetworkManager; hostname can be set in nmtui), NTP server, and a
-# final "setup complete" confirmation. root stays
+# First boot of an installed Modular Container OS system (dialog TUI): keyboard
+# layout, language, timezone (console-setup), administrator user, network
+# (NetworkManager; hostname can be set in nmtui), NTP server, and a final
+# "setup complete" confirmation. The installer only asks for the disk. root stays
 # locked; the administrator is in wheel, which has passwordless sudo
 # (/usr/etc/sudoers.d/50-mcos-wheel).
 # Runs once (ConditionFirstBoot=yes) after NetworkManager is up, before the
@@ -10,6 +11,18 @@ set -u
 
 export TERM=${TERM:-linux}
 . /usr/lib/os-release
+
+# --- Keyboard layout, language, timezone ---
+# First, so that user name and password are typed with the right layout.
+/usr/libexec/mcos/console-setup
+if [[ -r /etc/locale.conf ]]; then
+    . /etc/locale.conf
+    export LANG
+    # PID 1 read locale.conf before it existed; hand the language to the
+    # services started from now on (login prompts), as systemd-localed would.
+    systemctl set-environment "LANG=$LANG"
+fi
+
 D=(dialog --stdout --backtitle "$PRETTY_NAME - first boot setup")
 
 msg() { "${D[@]}" --msgbox "$1" 7 60 >/dev/null; }
@@ -161,10 +174,13 @@ Modular Container OS is set up.
 
 Administrator: $user (use sudo for administration)
 Hostname:      $(hostnamectl hostname 2>/dev/null || hostname)
+Keyboard:      $(sed -n 's/^KEYMAP=//p' /etc/vconsole.conf 2>/dev/null)
+Language:      ${LANG:-not set}
+Timezone:      $(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||')
 NTP server:    ${NTP_SERVER:-not configured}
 Network:
 ${addresses:-  no IPv4 address}
 
-Press OK to continue to the login prompt." 18 70 >/dev/null
+Press OK to continue to the login prompt." 21 70 >/dev/null
 
 clear
