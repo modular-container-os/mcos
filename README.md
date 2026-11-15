@@ -61,6 +61,21 @@ and after 3 failed tries falls back to the previous version.
 - `mcos-update --status` shows the installed versions.
 - `mcos-update --rollback` makes the other version the default.
 
+## Extensions
+
+The base OS carries no workload-specific packages. A workload such as RKE2 or Docker
+is meant to come as a system extension (systemd-sysext, an overlay on `/usr`) that
+brings its own dependencies, e.g. for RKE2 with Longhorn: `open-iscsi`, `nfs-client`
+and `cryptsetup`. Kernel modules (`iscsi_tcp`, `nfs`, `dm_crypt`) stay in the base
+kernel. An extension:
+
+- is built from the same pinned package set as the base, with a matching
+  `extension-release` file;
+- only carries `/usr` and `/opt`, so it creates what its packages expect in `/etc`
+  and `/var` through its own `tmpfiles.d` entries (e.g. `/etc/iscsi`);
+- ships its units enabled (`*.wants/` links); after merging, `systemctl daemon-reload`,
+  `systemd-sysusers` and `systemd-tmpfiles --create` have to run.
+
 ## Layout
 
 | Path | Content |
