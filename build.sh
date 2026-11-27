@@ -4,7 +4,7 @@
 # is offline: it runs in the builder image saved in the folder and installs only
 # the packages in the folder.
 #
-# Usage: ./build.sh DIR [MKOSI-OPTION...]   e.g. ./build.sh /srv/mcos/tw-20261113 --image-version=0.4
+# Usage: ./build.sh DIR [MKOSI-OPTION...]   e.g. ./build.sh /srv/mcos/next --image-version=0.11.1
 #        ./build.sh --shell DIR             open a shell in the build container (online)
 #
 # The verity signing key (mkosi.key, mkosi.crt) is generated if there is none yet.

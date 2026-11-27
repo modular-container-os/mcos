@@ -1,7 +1,7 @@
 # Pinned packages: the build folder
 
-Roadmap step 3. Status: implemented for openSUSE Tumbleweed. Open items are at the
-end ([Next steps](#5-next-steps)).
+[Roadmap](roadmap.md) step 3. Status: implemented for openSUSE Tumbleweed. Open
+items are at the end ([Next steps](#5-next-steps)).
 
 ## 1. Goal
 
@@ -169,7 +169,9 @@ and `lock` (an earlier build folder), never an arbitrary non-empty directory.
 
 ## 4. Verified
 
-2026-11-14, with the first, snapshot-based version of this design (snapshot 20261111):
+2026-11-14, with the first, snapshot-based version of this design (snapshot 20261111).
+Its scripts `./fetch-packages` and `./build` were replaced by `./prepare.sh` and
+`./build.sh` (commit ed9ecdb):
 
 - `./fetch-packages --snapshot=20261111`: 274 RPMs, 371 MB (image, build overlay and
   initrd: gcc, gnu-efi-devel, kernel-default, filesystem, openSUSE-release are all
@@ -197,12 +199,17 @@ and `lock` (an earlier build folder), never an arbitrary non-empty directory.
 
 ## 5. Next steps
 
-- KVM install and update test with `tests/` (needs mkosi on the host), then a
-  Hyper-V test.
-- Later: the docker and RKE2 sysexts (roadmap step 6) take their packages from the
-  same folder (add their packages to the fetch build, or a second fetch run).
-- First release with a build folder: git tag plus the folder's tarball (see
-  [Git and releases](#git-and-releases)).
+For this design:
+
+- The system extensions ([roadmap step 6](roadmap.md#6-system-extensions)) take
+  their packages from the same folder: add their packages to the fetch build, or
+  a second fetch run.
+- The first release ships its build folder as a tarball (see
+  [Git and releases](#git-and-releases), [roadmap step 8](roadmap.md#8-first-release)).
+- Further architectures need a build folder and builder image each
+  ([roadmap step 11](roadmap.md#11-further-architectures)).
+
+Tests, Secure Boot and network-based updates are in the [roadmap](roadmap.md).
 
 ## 6. Leap / SLES: out for now
 

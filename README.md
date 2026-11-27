@@ -42,7 +42,8 @@ releases.
 
 ## Install
 
-Boot the ISO on a UEFI machine with Secure Boot off (Hyper-V: Generation 2 VM). The
+Boot the ISO on a UEFI machine with Secure Boot off (Hyper-V: Generation 2 VM;
+Secure Boot support is on the [roadmap](docs/roadmap.md#9-secure-boot)). The
 installer only asks for the target disk, and erases that disk. The first boot asks
 for keyboard layout, language, timezone, an administrator user, network and NTP server.
 root is locked; the administrator has passwordless `sudo`.
@@ -83,7 +84,7 @@ kernel. An extension:
 | `build.sh`, `docker/` | Container build |
 | `prepare.sh`, `sources/` | Preparing a build folder: the packages, their upstream repository and signing key, the builder image |
 | `mkosi.sandbox/` | Repository file of the build: the build folder at `/mirror` |
-| `docs/` | Design notes |
+| `docs/` | [Roadmap](docs/roadmap.md) and design notes |
 | `mkosi.conf`, `mkosi.*` | Image definition and build scripts |
 | `mkosi.repart/` | Partitions of the ISO |
 | `mkosi.extra/` | Files added to the image: installer, first boot, `mcos-update`, partition layout and update definitions of the installed system |
@@ -94,3 +95,21 @@ kernel. An extension:
 
 The scripts in `tests/` run QEMU through `mkosi box`, so they need mkosi on the host
 (`ToolsTree=yes` in `mkosi.conf` provides QEMU). Run them from the project directory.
+They boot a q35 VM with OVMF (Secure Boot off) and KVM, the ISO as a SCSI CD and a
+raw disk file (e.g. `truncate -s 16G disk.raw`); OUTDIR keeps the VM's firmware
+variables, screenshots and logs.
+
+| Driver | Use | Example |
+| --- | --- | --- |
+| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.11.0.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
+| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.11.0.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
+| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.11.0.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
+
+They are drivers for manual runs, not yet an automated suite (see the
+[roadmap](docs/roadmap.md#7-end-to-end-tests)).
+
+## Roadmap
+
+See [docs/roadmap.md](docs/roadmap.md): done so far, and next (end-to-end tests,
+first release, system extensions, Secure Boot, network-based updates, further
+architectures).
