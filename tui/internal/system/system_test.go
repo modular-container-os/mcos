@@ -1,6 +1,7 @@
 package system
 
 import (
+	"errors"
 	"net"
 	"reflect"
 	"strings"
@@ -268,10 +269,82 @@ func TestDeviceStatusWaitsForLease(t *testing.T) {
 	if s := DeviceStatus(l, "eth1", 0); l.looks != 1 || len(s.Addresses) != 0 {
 		t.Errorf("looks %d, status %+v", l.looks, s)
 	}
-	// No cable: no waiting
+	// No cable: waits only CarrierWait (the link may come back after an apply)
+	CarrierWait = 50 * time.Millisecond
 	start := time.Now()
 	if s := DeviceStatus(netFake(), "eth1", 10*time.Second); s.State != "unavailable" || time.Since(start) > time.Second {
 		t.Errorf("waited %v for a device without cable: %+v", time.Since(start), s)
+	}
+	// Without a wait (refresh), not at all
+	start = time.Now()
+	if DeviceStatus(netFake(), "eth1", 0); time.Since(start) > 20*time.Millisecond {
+		t.Errorf("waited %v without a wait", time.Since(start))
+	}
+}
+
+// linkDrop is a device whose link goes down while the profile is
+// activated (link settings applied): the first "up" fails, the device is
+// unavailable for a few looks, then gets its lease.
+type linkDrop struct {
+	*Fake
+	ups, looks int
+}
+
+const upEth0 = "nmcli --wait 20 connection up eth0"
+
+func (l *linkDrop) Exec(stdin, name string, args ...string) error {
+	if CommandLine(name, args...) == upEth0 {
+		l.ups++
+		if l.ups == 1 {
+			l.Fake.Exec(stdin, name, args...)
+			return errors.New("Error: Connection activation failed: carrier changed")
+		}
+	}
+	return l.Fake.Exec(stdin, name, args...)
+}
+
+func (l *linkDrop) Query(name string, args ...string) (string, error) {
+	switch CommandLine(name, args...) {
+	case "nmcli -t device show eth0":
+		l.looks++
+		switch {
+		case l.ups < 2 && l.looks < 3:
+			return "GENERAL.STATE:20 (unavailable)\n", nil
+		case l.ups < 2:
+			return "GENERAL.STATE:30 (disconnected)\n", nil
+		}
+		return "GENERAL.STATE:100 (connected)\n", nil
+	case "ip -4 -o addr show dev eth0 scope global":
+		if l.ups < 2 {
+			return "", nil
+		}
+	}
+	return l.Fake.Query(name, args...)
+}
+
+func TestApplyRetriesAfterLinkDrop(t *testing.T) {
+	PollPause, CarrierWait = time.Millisecond, time.Second
+	l := &linkDrop{Fake: netFake()}
+	if err := ApplyIface(l, DefaultIface("eth0")); err != nil {
+		t.Fatal(err)
+	}
+	if l.ups != 2 || l.looks != 3 {
+		t.Fatalf("ups %d, looks %d; want a second up once the link is back", l.ups, l.looks)
+	}
+	if s := DeviceStatus(l, "eth0", time.Second); s.State != "connected" || len(s.Addresses) == 0 {
+		t.Errorf("status %+v", s)
+	}
+	// Without a cable: one more try is pointless, give up after CarrierWait
+	CarrierWait = 30 * time.Millisecond
+	f := netFake()
+	f.Fail = map[string]error{"nmcli --wait 20 connection up eth1": errors.New("no carrier")}
+	start := time.Now()
+	if err := ApplyIface(f, DefaultIface("eth1")); err != nil {
+		t.Fatal(err)
+	}
+	ups := strings.Count(strings.Join(f.Log, "\n"), "connection up eth1")
+	if ups != 1 || time.Since(start) > time.Second {
+		t.Errorf("%d ups in %v without a cable", ups, time.Since(start))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"mcos/tui/internal/system"
 	"mcos/tui/internal/theme"
@@ -27,7 +28,8 @@ const (
 	nfGateway
 	nfDNS
 	nfSpeed
-	nfApply // the button
+	nfApply  // the buttons: Apply on the left,
+	nfCancel // Cancel on the right
 	netFormFields
 )
 
@@ -48,6 +50,12 @@ type networkPage struct {
 	busy  string
 	err   error
 
+	// The status is read again every netPollInterval while the page is
+	// shown. gen is the current chain of ticks (a new one on every Enter);
+	// seq counts the applies and refreshes, so a poll started before one
+	// doesn't overwrite its newer status.
+	gen, seq int
+
 	// form state
 	edit    int // device index
 	form    system.Iface
@@ -58,7 +66,12 @@ type networkPage struct {
 // NewNetworkPage configures the ethernet devices.
 func NewNetworkPage() Page { return &networkPage{} }
 
-func (p *networkPage) Title() string { return "Network" }
+func (p *networkPage) Title() string {
+	if p.mode == netForm {
+		return "Configure network device"
+	}
+	return "Network"
+}
 
 func (p *networkPage) Load(h system.Host) {
 	p.h = h
@@ -104,6 +117,7 @@ func refresh(h system.Host, ifaces []system.Iface, wait bool) (netRefresh, error
 // run applies f (if any) off the UI loop, then reads the status again.
 func (p *networkPage) run(busy string, f func() error) tea.Cmd {
 	p.busy, p.err = busy, nil
+	p.seq++
 	h, ifaces := p.h, append([]system.Iface(nil), p.ifaces...)
 	return applyCmd(func() (any, error) {
 		if f != nil {
@@ -115,15 +129,59 @@ func (p *networkPage) run(busy string, f func() error) tea.Cmd {
 	})
 }
 
-// Enter gives the devices their default profiles the first time.
+// netPollInterval is how often the page reads the status again while it is
+// shown, so changes (a late DHCP lease, a cable plugged in) show up.
+const netPollInterval = 5 * time.Second
+
+type netTick struct{ gen int }
+
+type netPolled struct {
+	gen, seq int
+	r        netRefresh
+	err      error
+}
+
+// tick schedules the next poll of the current chain.
+func (p *networkPage) tick() tea.Cmd {
+	gen := p.gen
+	return tea.Tick(netPollInterval, func(time.Time) tea.Msg { return netTick{gen} })
+}
+
+// poll reads the status off the UI loop, without blocking the page.
+func (p *networkPage) poll() tea.Cmd {
+	h, ifaces, gen, seq := p.h, append([]system.Iface(nil), p.ifaces...), p.gen, p.seq
+	return func() tea.Msg {
+		r, err := refresh(h, ifaces, false)
+		return netPolled{gen, seq, r, err}
+	}
+}
+
+// Enter gives the devices their default profiles the first time, and
+// starts polling the status (a new chain: ticks of an earlier visit end).
 func (p *networkPage) Enter() tea.Cmd {
-	if p.setUp || p.loadErr != nil || len(p.devices) == 0 {
+	if p.loadErr != nil || len(p.devices) == 0 {
 		return nil
 	}
+	p.gen++
+	if p.setUp {
+		return p.tick()
+	}
 	h, ifaces := p.h, append([]system.Iface(nil), p.ifaces...)
-	return p.run("Setting up the network devices (DHCP), waiting for the addresses...", func() error {
+	return tea.Batch(p.run("Setting up DHCP, waiting for addresses...", func() error {
 		return system.ResetEthernet(h, ifaces)
-	})
+	}), p.tick())
+}
+
+// take shows a status read.
+func (p *networkPage) take(r netRefresh) {
+	p.status = r.status
+	for i := range p.devices {
+		for _, d := range r.devices {
+			if d.Name == p.devices[i].Name {
+				p.devices[i].State = d.State
+			}
+		}
+	}
 }
 
 func (p *networkPage) continueItem() int { return len(p.devices) }
@@ -161,7 +219,7 @@ func (p *networkPage) formValue() system.Iface {
 // static configuration, nothing but "enabled" for a disabled device).
 func (p *networkPage) fieldShown(i int) bool {
 	switch {
-	case i == nfEnabled || i == nfApply:
+	case i == nfEnabled || i == nfApply || i == nfCancel:
 		return true
 	case !p.form.Enabled:
 		return false
@@ -189,18 +247,28 @@ func (p *networkPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 			p.err = msg.err
 			return p, nil
 		}
-		r := msg.data.(netRefresh)
 		p.setUp = true
-		p.status = r.status
-		for i := range p.devices {
-			for _, d := range r.devices {
-				if d.Name == p.devices[i].Name {
-					p.devices[i].State = d.State
-				}
-			}
-		}
+		p.take(msg.data.(netRefresh))
 		p.mode = netOverview
 		return p, nil
+	case netTick:
+		switch {
+		case msg.gen != p.gen:
+			return p, nil // a chain of an earlier visit
+		case p.busy != "":
+			return p, p.tick() // the apply reads the status itself
+		}
+		return p, p.poll()
+	case netPolled:
+		if msg.gen != p.gen {
+			return p, nil
+		}
+		// Not over the status of a newer apply or refresh; a failed read
+		// keeps the last one
+		if msg.seq == p.seq && p.busy == "" && msg.err == nil {
+			p.take(msg.r)
+		}
+		return p, p.tick()
 	case tea.KeyPressMsg:
 		if p.busy != "" {
 			return p, nil
@@ -228,7 +296,7 @@ func (p *networkPage) updateOverview(msg tea.KeyPressMsg) (Page, tea.Cmd) {
 	case "shift+tab", "up":
 		p.focus = (p.focus + n - 1) % n
 	case "r":
-		return p, p.run("Reading the network status...", nil)
+		return p, p.run("Reading the status...", nil)
 	case "enter":
 		if p.focus < p.continueItem() {
 			return p, p.openForm(p.focus)
@@ -258,7 +326,12 @@ func (p *networkPage) updateForm(msg tea.KeyPressMsg) (Page, tea.Cmd) {
 	case "shift+tab", "up":
 		return p, p.moveForm(-1)
 	case "enter":
-		if p.fFocus != nfApply {
+		switch p.fFocus {
+		case nfCancel:
+			p.mode, p.err = netOverview, nil
+			return p, nil
+		case nfApply:
+		default:
 			return p, p.moveForm(1)
 		}
 		f := p.formValue()
@@ -268,7 +341,7 @@ func (p *networkPage) updateForm(msg tea.KeyPressMsg) (Page, tea.Cmd) {
 		}
 		p.ifaces[p.edit] = f
 		h := p.h
-		return p, p.run("Applying the settings of "+f.Device+"...", func() error { return system.ApplyIface(h, f) })
+		return p, p.run("Applying "+f.Device+"...", func() error { return system.ApplyIface(h, f) })
 	}
 	switch p.fFocus {
 	case nfEnabled:
@@ -286,7 +359,10 @@ func (p *networkPage) updateForm(msg tea.KeyPressMsg) (Page, tea.Cmd) {
 		case "left":
 			p.form.Speed = cycle(system.Speeds, p.form.Speed, -1)
 		}
-	case nfApply:
+	case nfApply, nfCancel:
+		if key == "left" || key == "right" {
+			return p, p.setFormFocus(nfApply + nfCancel - p.fFocus)
+		}
 	default:
 		var cmd tea.Cmd
 		p.fInputs[p.fFocus], cmd = p.fInputs[p.fFocus].Update(msg)
@@ -356,7 +432,7 @@ func (p *networkPage) View(width, height int) string {
 	if p.mode == netForm {
 		return p.viewForm(width)
 	}
-	out := []string{theme.Title.Render("Network devices"), ""}
+	var out []string
 	switch {
 	case p.loadErr != nil:
 		out = append(out, theme.Danger.Render(theme.Truncate("Could not list the network devices: "+p.loadErr.Error(), width)))
@@ -385,21 +461,16 @@ func (p *networkPage) View(width, height int) string {
 			}
 		}
 	}
-	out = append(out, "", button("Continue", p.focus == p.continueItem() && p.busy == ""), "")
-	switch {
-	case p.busy != "":
-		out = append(out, theme.Dim.Render(p.busy))
-	case p.err != nil:
-		out = append(out, errorLine(p.err, width))
-	default:
-		out = append(out, theme.Dim.Render("Enter on a device changes its settings. IPv6 stays disabled."))
+	out = append(out, "", theme.Dim.Render("Enter on a device changes its settings. IPv6 stays disabled."))
+	if p.err != nil {
+		out = append(out, "", errorLine(p.err, width))
 	}
 	return strings.Join(out, "\n")
 }
 
 func (p *networkPage) viewForm(width int) string {
 	d := p.devices[p.edit]
-	out := []string{theme.Title.Render(fmt.Sprintf("Network device %s", d.Name)), theme.Dim.Render(d.MAC + "  " + p.deviceLabel(p.edit)), ""}
+	out := []string{theme.Dim.Render(p.deviceLabel(p.edit) + "  " + d.MAC), ""}
 	toggle := func(i int, label, value string) string {
 		marker, l := "  ", theme.Pad(label, 12)
 		if p.fFocus == i {
@@ -422,14 +493,23 @@ func (p *networkPage) viewForm(width int) string {
 	if p.fieldShown(nfSpeed) {
 		out = append(out, toggle(nfSpeed, "Speed", speedLabel(p.form.Speed)))
 	}
-	out = append(out, "", button("Apply", p.fFocus == nfApply && p.busy == ""), "")
-	switch {
-	case p.busy != "":
-		out = append(out, theme.Dim.Render(p.busy))
-	case p.err != nil:
-		out = append(out, errorLine(p.err, width))
+	// Apply on the left end, Cancel on the right end of the row
+	if p.err != nil {
+		out = append(out, "", errorLine(p.err, width))
 	}
 	return strings.Join(out, "\n")
+}
+
+// Footer: the overview's Apply and continue, or the form's Apply at the
+// left end and Cancel at the right end; the status in between.
+func (p *networkPage) Footer(width int) string {
+	if p.mode != netForm {
+		return footer(width, button(applyLabel, p.focus == p.continueItem() && p.busy == ""), p.busy)
+	}
+	cancel := button("Cancel", p.fFocus == nfCancel && p.busy == "")
+	left := footer(width-lipgloss.Width(cancel)-3, button("Apply", p.fFocus == nfApply && p.busy == ""), p.busy)
+	gap := max(width-lipgloss.Width(left)-lipgloss.Width(cancel), 3)
+	return left + strings.Repeat(" ", gap) + cancel
 }
 
 func (p *networkPage) Help() string {
@@ -437,9 +517,9 @@ func (p *networkPage) Help() string {
 	case p.busy != "":
 		return ""
 	case p.mode == netForm:
-		return "↑/↓ field   ←/→ change   Enter next / apply   Esc cancel"
+		return "↑/↓ field   ←/→ change   Enter next / apply / cancel   Esc cancel"
 	}
-	return "↑/↓ move   Enter change device / continue   r refresh   Esc back"
+	return "↑/↓ move   Enter change device / apply and continue   r refresh   Esc back"
 }
 
 func (p *networkPage) Summary() []Line {

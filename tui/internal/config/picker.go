@@ -104,15 +104,15 @@ func (p *picker) update(msg tea.KeyPressMsg) tea.Cmd {
 // maxRows caps the list on large screens.
 const maxRows = 14
 
-// listRows is the number of list rows for a page of the given inner height:
-// the same for all list pages, so their boxes have the same size.
+// listRows is the number of list rows for a content area of the given
+// height: search, blank, rows, blank, count, and a line for an error.
 func listRows(height int) int {
-	// question, blank, search, blank, rows, count, blank, status
-	return min(max(height-7, 3), maxRows)
+	return min(max(height-5, 3), maxRows)
 }
 
 // view renders the search line, exactly rows entries (empty lines below the
-// last one, so the box keeps its size while searching) and the count line.
+// last one, so the box keeps its size while searching), a blank line and the
+// count line.
 func (p *picker) view(width, rows int) string {
 	v := p.visible()
 	if p.cursor < p.offset {
@@ -162,5 +162,5 @@ func (p *picker) view(width, rows int) string {
 			count += fmt.Sprintf(", type to search all %d entries", len(p.all))
 		}
 	}
-	return strings.Join(append(out, theme.Dim.Render("  "+count)), "\n")
+	return strings.Join(append(out, "", theme.Dim.Render("  "+count)), "\n")
 }

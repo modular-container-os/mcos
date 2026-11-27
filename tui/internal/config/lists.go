@@ -6,7 +6,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"mcos/tui/internal/system"
-	"mcos/tui/internal/theme"
 )
 
 // Curated lists (value, description): what the pages offer before a
@@ -75,9 +74,9 @@ var (
 
 // listPage is a page that picks one entry of a list and applies it.
 type listPage struct {
-	title, question, summaryLabel string
-	def                           string
-	curated                       []Item
+	title, summaryLabel string
+	def                 string
+	curated             []Item
 	// all lists every entry (nil: only the curated ones)
 	all   func(h system.Host) ([]string, error)
 	apply func(h system.Host, value string) error
@@ -89,16 +88,26 @@ type listPage struct {
 
 	h       system.Host
 	picker  picker
+	onApply bool // focus on the button (the entry under the cursor is chosen)
 	applied string
 	busy    bool
 	err     error
+}
+
+// FixedHeight: the box keeps its size while searching.
+func (p *listPage) FixedHeight() bool { return true }
+
+// Enter starts in the list when the page is shown (again).
+func (p *listPage) Enter() tea.Cmd {
+	p.onApply = false
+	return p.picker.search.Focus()
 }
 
 // NewKeyboardPage picks the console keymap; it applies right away, so the
 // following pages are typed with it.
 func NewKeyboardPage() Page {
 	return &listPage{
-		title: "Keyboard", question: "Keyboard layout", summaryLabel: "Keyboard",
+		title: "Keyboard layout", summaryLabel: "Keyboard",
 		def: "us", curated: curatedKeymaps, all: system.Keymaps, apply: system.SetKeymap,
 		names: system.KeymapNames, fallback: func(string) string { return "console keymap" },
 	}
@@ -107,7 +116,7 @@ func NewKeyboardPage() Page {
 // NewLanguagePage picks the system language (LANG).
 func NewLanguagePage() Page {
 	return &listPage{
-		title: "Language", question: "Language of the system", summaryLabel: "Language",
+		title: "Language", summaryLabel: "Language",
 		def: "en_US.UTF-8", curated: curatedLocales, all: system.Locales, apply: system.SetLocale,
 		names: system.LocaleNames, onlyAvailable: true,
 		fallback: func(v string) string {
@@ -122,7 +131,7 @@ func NewLanguagePage() Page {
 // NewTimezonePage picks the time zone.
 func NewTimezonePage() Page {
 	return &listPage{
-		title: "Timezone", question: "Time zone", summaryLabel: "Timezone",
+		title: "Timezone", summaryLabel: "Timezone",
 		def: "UTC", curated: curatedTimezones, all: system.Timezones, apply: system.SetTimezone,
 		names: system.TimezoneNames, fallback: system.TimezoneLabel,
 	}
@@ -184,10 +193,29 @@ func (p *listPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 		if p.busy {
 			return p, nil
 		}
+		if p.onApply {
+			switch msg.String() {
+			case "esc":
+				return p, back
+			case "tab", "shift+tab", "up":
+				p.onApply = false
+				return p, p.picker.search.Focus()
+			case "enter":
+				break
+			default:
+				return p, nil
+			}
+		}
 		switch msg.String() {
-		case "enter":
+		case "enter", "tab":
 			it, ok := p.picker.selected()
 			if !ok {
+				return p, nil
+			}
+			if !p.onApply {
+				// The entry is chosen; Apply and continue applies it
+				p.onApply, p.err = true, nil
+				p.picker.search.Blur()
 				return p, nil
 			}
 			p.busy, p.err = true, nil
@@ -208,22 +236,27 @@ func (p *listPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 }
 
 func (p *listPage) View(width, height int) string {
-	out := []string{theme.Title.Render(p.question), ""}
-	out = append(out, p.picker.view(width, listRows(height)), "")
-	// Always a status line, so the box keeps its size
-	switch {
-	case p.busy:
-		out = append(out, theme.Dim.Render("Applying..."))
-	case p.err != nil:
+	out := []string{p.picker.view(width, listRows(height))}
+	if p.err != nil {
 		out = append(out, errorLine(p.err, width))
-	default:
-		out = append(out, "")
 	}
 	return strings.Join(out, "\n")
 }
 
+// Footer: Apply and continue, focused once an entry is chosen.
+func (p *listPage) Footer(width int) string {
+	status := ""
+	if p.busy {
+		status = "Applying..."
+	}
+	return footer(width, button(applyLabel, p.onApply && !p.busy), status)
+}
+
 func (p *listPage) Help() string {
-	return "↑/↓ choose   type to search   Enter apply and continue   Esc back"
+	if p.onApply {
+		return "Enter apply and continue   Tab/↑ back to the list   Esc back"
+	}
+	return "↑/↓ choose   type to search   Enter/Tab select   Esc back"
 }
 
 func (p *listPage) Summary() []Line {

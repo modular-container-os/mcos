@@ -21,8 +21,12 @@ type Page interface {
 	// Update handles a message. A page sends DoneMsg once its settings are
 	// applied, BackMsg to go to the previous page.
 	Update(msg tea.Msg) (Page, tea.Cmd)
-	// View is the page's content for a box of the given inner size.
+	// View is the page's content (without its title, which the wizard
+	// shows) for an area of the given size.
 	View(width, height int) string
+	// Footer is the bottom row of the box: the page's buttons at the left,
+	// a short status to the right of them.
+	Footer(width int) string
 	Help() string
 	// Summary lines ("Label: value") for the final screen.
 	Summary() []Line
@@ -95,8 +99,21 @@ func button(label string, focused bool) string {
 	if focused {
 		focus = 0
 	}
-	return theme.Buttons([]string{label}, focus)
+	return theme.FlushButtons([]string{label}, focus)
 }
+
+// footer joins a page's buttons and a short status ("Applying...") to its
+// right, cut to width.
+func footer(width int, buttons, status string) string {
+	room := width - lipgloss.Width(buttons) - 3
+	if status == "" || room < 4 {
+		return buttons
+	}
+	return buttons + "   " + theme.Dim.Render(theme.Truncate(status, room))
+}
+
+// applyLabel is the label of the button that applies a page and goes on.
+const applyLabel = "Apply and continue"
 
 // Enterer is a page that does something when the wizard shows it (again).
 type Enterer interface {

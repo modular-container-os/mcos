@@ -119,30 +119,75 @@ func (w *Wizard) size() (int, int) {
 	return width, height
 }
 
+// fixedHeight is a page whose box always has the full height.
+type fixedHeight interface{ FixedHeight() bool }
+
+// maxBodyHeight caps the box on large screens (the list pages at their
+// longest).
+const maxBodyHeight = 22
+
+// frame is the width of the box's body for a screen (the same for all
+// pages) and its maximal (the fixed pages': full) height. The box
+// adds border and padding: 4 columns, 4 lines; the bars above and below it
+// take 2 lines.
+func frame(width, height int) (w, h int) {
+	return min(width-6, 74), max(min(height-6, maxBodyHeight), 8)
+}
+
 func (w *Wizard) View() tea.View {
 	width, height := w.size()
-	// box: border 2 + padding 4 columns, border 2 + padding 2 lines; bars 2
-	inner := min(width-8, 72)
-	innerH := height - 2 - 4
-	var title, content, help string
+	bw, bh := frame(width, height)
+	// The step line names the page; the pages don't repeat it
+	var title, content, foot, help string
 	if w.cur < len(w.pages) {
 		p := w.pages[w.cur]
-		title = fmt.Sprintf("Step %d of %d: %s", w.cur+1, len(w.pages), p.Title())
-		content = p.View(inner, innerH-2)
+		title = theme.Dim.Render(fmt.Sprintf("Step %d of %d: ", w.cur+1, len(w.pages))) + theme.Title.Render(p.Title())
+		content = p.View(bw-2, bh-4)
+		foot = p.Footer(bw)
 		help = p.Help()
 	} else {
-		title = "Setup complete"
-		content = w.summary(inner)
-		help = "Enter continue to the login prompt   Esc back"
+		title = theme.Title.Render("Setup complete")
+		content = w.summary(bw - 2)
+		foot = w.summaryFooter(bw)
+		help = "Enter done, continue to the login prompt   Esc back"
 	}
-	body := lipgloss.NewStyle().Width(inner).Render(theme.Dim.Render(title) + "\n\n" + content)
-	v := tea.NewView(theme.Screen(width, height, w.header, theme.Box.Render(body), help))
+	// Text 1 cell further in than the button row: step line, blank, the
+	// content, blank, the footer row. The box fits the content, at most
+	// bh-4 lines of it; a page with a fixed height (the lists) gets exactly
+	// that, so their boxes are the same size and don't change while
+	// searching.
+	lines := []string{" " + title, ""}
+	cl := strings.Split(content, "\n")
+	n := min(len(cl), bh-4)
+	if w.cur < len(w.pages) {
+		if f, ok := w.pages[w.cur].(fixedHeight); ok && f.FixedHeight() {
+			n = bh - 4
+		}
+	}
+	for i := range n {
+		l := ""
+		if i < len(cl) {
+			l = " " + cl[i]
+		}
+		lines = append(lines, l)
+	}
+	lines = append(lines, "", foot)
+	body := lipgloss.NewStyle().Width(bw).Render(strings.Join(lines, "\n"))
+	v := tea.NewView(theme.Screen(width, height, w.header, theme.FormBox.Render(body), help))
 	v.AltScreen = true
 	return v
 }
 
+// summaryFooter is the centred Done button (or what finishing is doing).
+func (w *Wizard) summaryFooter(width int) string {
+	if w.finishing {
+		return lipgloss.PlaceHorizontal(width, lipgloss.Center, theme.Dim.Render("Finishing..."))
+	}
+	return lipgloss.PlaceHorizontal(width, lipgloss.Center, button("Done", true))
+}
+
 func (w *Wizard) summary(width int) string {
-	out := []string{theme.Title.Render(w.osName + " is set up."), ""}
+	out := []string{w.osName + " is set up.", ""}
 	var lines []Line
 	for _, p := range w.pages {
 		lines = append(lines, p.Summary()...)
@@ -154,14 +199,8 @@ func (w *Wizard) summary(width int) string {
 	for _, l := range lines {
 		out = append(out, theme.Truncate(theme.Pad(l.Label+":", wl+1)+"  "+l.Value, width))
 	}
-	out = append(out, "")
-	switch {
-	case w.finishing:
-		out = append(out, theme.Dim.Render("Finishing..."))
-	case w.err != nil:
-		out = append(out, errorLine(w.err, width))
-	default:
-		out = append(out, "Press Enter to continue to the login prompt.")
+	if w.err != nil {
+		out = append(out, "", errorLine(w.err, width))
 	}
 	return strings.Join(out, "\n")
 }

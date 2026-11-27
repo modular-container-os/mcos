@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,9 @@ import (
 	"mcos/tui/internal/theme"
 )
 
-func init() { system.PingPause, system.PollPause = time.Millisecond, time.Millisecond }
+func init() {
+	system.PingPause, system.PollPause, system.CarrierWait = time.Millisecond, time.Millisecond, 20*time.Millisecond
+}
 
 func fakeHost() *system.Fake {
 	return &system.Fake{
@@ -73,22 +77,34 @@ func feed(w *Wizard, msg tea.Msg) {
 		m := queue[0]
 		queue = queue[1:]
 		_, cmd := w.Update(m)
-		if cmd == nil {
-			continue
-		}
-		// The pages' commands return at once with a fake host; the text
-		// inputs' cursor blinking (a timer) is dropped.
-		res := make(chan tea.Msg, 1)
-		go func() { res <- cmd() }()
-		select {
-		case out := <-res:
-			switch out.(type) {
-			case DoneMsg, BackMsg, appliedMsg, finishedMsg:
-				queue = append(queue, out)
-			}
-		case <-time.After(100 * time.Millisecond):
-		}
+		queue = append(queue, run(cmd)...)
 	}
+}
+
+// run runs cmd (and the commands of a batch) and returns the messages the
+// pages act on. A command that doesn't return within 100 ms (the inputs'
+// cursor blinking, the network poll timer) is dropped.
+func run(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	res := make(chan tea.Msg, 1)
+	go func() { res <- cmd() }()
+	select {
+	case out := <-res:
+		switch out := out.(type) {
+		case tea.BatchMsg:
+			var msgs []tea.Msg
+			for _, c := range out {
+				msgs = append(msgs, run(c)...)
+			}
+			return msgs
+		case DoneMsg, BackMsg, appliedMsg, finishedMsg, netPolled:
+			return []tea.Msg{out}
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+	return nil
 }
 
 func newWizard(h system.Host) *Wizard {
@@ -113,8 +129,8 @@ const (
 // show makes page i the current one, as the wizard does.
 func show(w *Wizard, i int) {
 	w.cur = i
-	if cmd := w.enter(); cmd != nil {
-		feed(w, cmd())
+	for _, m := range run(w.enter()) {
+		feed(w, m)
 	}
 }
 
@@ -123,7 +139,11 @@ func TestFirstbootHappyPath(t *testing.T) {
 	h := fakeHost()
 	w := newWizard(h)
 
-	press(t, w, "down", "down", "enter") // keyboard: us, gb, [de]
+	press(t, w, "down", "down", "enter") // keyboard: us, gb, [de] chosen
+	if v := plain(w); w.cur != pKeyboard || !strings.Contains(v, "Enter apply and continue") {
+		t.Fatalf("Enter in the list must only choose (focus on the button):\n%s", v)
+	}
+	press(t, w, "enter") // Apply and continue
 	if w.cur != pLanguage {
 		t.Fatalf("after keyboard: page %d", w.cur)
 	}
@@ -131,12 +151,12 @@ func TestFirstbootHappyPath(t *testing.T) {
 	if !strings.Contains(view(w), "Suomi (Suomi)") {
 		t.Fatalf("search by English name:\n%s", view(w))
 	}
-	press(t, w, "enter")
+	press(t, w, "tab", "enter") // Tab chooses as well
 	typeText(t, w, "brisbane")
 	if !strings.Contains(view(w), "Australia, Queensland (most areas)") {
 		t.Fatalf("time zone description:\n%s", view(w))
 	}
-	press(t, w, "enter")
+	press(t, w, "enter", "enter")
 	if w.cur != pHostname {
 		t.Fatalf("not on the host name page: %d", w.cur)
 	}
@@ -148,8 +168,8 @@ func TestFirstbootHappyPath(t *testing.T) {
 	if v := view(w); !strings.Contains(v, "eth0 (connected)  dhcp 10.0.2.15/24 via 10.0.2.2 (ok)") {
 		t.Fatalf("network overview:\n%s", v)
 	}
-	press(t, w, "down", "enter") // Continue
-	press(t, w, "enter")         // NTP: default server
+	press(t, w, "down", "enter")  // Continue
+	press(t, w, "enter", "enter") // NTP: default server; to the button, apply
 	if w.cur != pUser {
 		t.Fatalf("not on the user page: %d\n%s", w.cur, view(w))
 	}
@@ -158,8 +178,8 @@ func TestFirstbootHappyPath(t *testing.T) {
 	typeText(t, w, "pw1")
 	press(t, w, "enter")
 	typeText(t, w, "pw1")
-	press(t, w, "enter") // to "Create and continue"
-	if w.cur != pUser || !strings.Contains(view(w), "< Create and continue >") {
+	press(t, w, "enter") // to "Apply and continue"
+	if w.cur != pUser || !strings.Contains(view(w), "< Apply and continue >") {
 		t.Fatalf("user page:\n%s", view(w))
 	}
 	press(t, w, "enter")
@@ -167,7 +187,7 @@ func TestFirstbootHappyPath(t *testing.T) {
 		t.Fatalf("not on the summary: page %d\n%s", w.cur, view(w))
 	}
 	sum := view(w)
-	for _, s := range []string{"Keyboard:", "de", "fi_FI.UTF-8", "Australia/Brisbane", "Host name:", "mcos", "eth0:", "dhcp 10.0.2.15/24 via 10.0.2.2 (ok)", "0.pool.ntp.org", "admin (use sudo"} {
+	for _, s := range []string{"Keyboard:", "de", "fi_FI.UTF-8", "Australia/Brisbane", "Hostname:", "mcos", "eth0:", "dhcp 10.0.2.15/24 via 10.0.2.2 (ok)", "0.pool.ntp.org", "admin (use sudo"} {
 		if !strings.Contains(sum, s) {
 			t.Errorf("summary lacks %q:\n%s", s, sum)
 		}
@@ -260,7 +280,7 @@ func TestHostnameValidation(t *testing.T) {
 	}
 	typeText(t, w, "bad_name")
 	press(t, w, "enter", "enter")
-	if w.cur != pHostname || !strings.Contains(view(w), "host name:") {
+	if w.cur != pHostname || !strings.Contains(view(w), "hostname:") {
 		t.Fatalf("invalid host name accepted:\n%s", view(w))
 	}
 }
@@ -269,7 +289,7 @@ func TestApplyErrorStaysOnPage(t *testing.T) {
 	h := fakeHost()
 	h.Fail = map[string]error{"systemctl restart systemd-vconsole-setup.service": errors.New("vconsole failed")}
 	w := newWizard(h)
-	press(t, w, "enter")
+	press(t, w, "enter", "enter")
 	if w.cur != 0 || !strings.Contains(view(w), "vconsole failed") {
 		t.Fatalf("apply error not shown:\n%s", view(w))
 	}
@@ -277,7 +297,7 @@ func TestApplyErrorStaysOnPage(t *testing.T) {
 
 func TestBackAndSearch(t *testing.T) {
 	w := newWizard(fakeHost())
-	press(t, w, "enter")
+	press(t, w, "enter", "enter")
 	if w.cur != 1 {
 		t.Fatal("keyboard not applied")
 	}
@@ -298,7 +318,11 @@ func TestBackAndSearch(t *testing.T) {
 		t.Fatal("went before the first page")
 	}
 	typeText(t, w, "dvorak")
-	press(t, w, "enter")
+	press(t, w, "enter", "up") // chosen, back to the list: nothing applied
+	if p := w.pages[0].(*listPage); p.applied != "us" || p.onApply {
+		t.Fatalf("applied %q, on the button %v", p.applied, p.onApply)
+	}
+	press(t, w, "enter", "enter")
 	if p := w.pages[0].(*listPage); p.applied != "dvorak" {
 		t.Errorf("applied %q, want dvorak", p.applied)
 	}
@@ -343,10 +367,16 @@ func TestNTPFailure(t *testing.T) {
 	defer func() { ntpCheck = func(string) error { return nil } }()
 	w := newWizard(fakeHost())
 	show(w, pNTP)
-	press(t, w, "enter")
-	if !strings.Contains(view(w), "could not be validated") {
-		t.Fatalf("view:\n%s", view(w))
+	press(t, w, "enter", "enter")
+	if v := plain(w); !strings.Contains(v, "could not be validated") || !strings.Contains(v, "│ < Try again >   < Continue without a check >") {
+		t.Fatalf("view:\n%s", v)
 	}
+	// Try again: back to the field, the button is Apply and continue again
+	press(t, w, "enter")
+	if v := plain(w); w.cur != pNTP || !strings.Contains(v, "│ < "+applyLabel+" >") || strings.Contains(v, "Try again") {
+		t.Fatalf("after Try again:\n%s", v)
+	}
+	press(t, w, "enter", "enter")
 	press(t, w, "right", "enter") // continue without a check
 	if w.cur != pUser {
 		t.Fatalf("not on the user page: %d", w.cur)
@@ -398,5 +428,173 @@ func TestListPagesSameSize(t *testing.T) {
 				t.Errorf("page %d, search %q: no count line:\n%s", page, search, v)
 			}
 		}
+	}
+}
+
+// plain is the view without colours.
+func plain(w *Wizard) string {
+	return regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(view(w), "")
+}
+
+func TestStepNames(t *testing.T) {
+	w := newWizard(fakeHost())
+	names := []string{"Keyboard layout", "Language", "Timezone", "Hostname", "Network", "NTP server", "Administrator"}
+	for i, name := range names {
+		show(w, i)
+		want := fmt.Sprintf("Step %d of %d: %s", i+1, len(names), name)
+		v := plain(w)
+		if !strings.Contains(v, want) {
+			t.Errorf("page %d: no %q:\n%s", i, want, v)
+		}
+		// The page does not repeat the name below the step line (except
+		// the field label of the hostname page)
+		if strings.Count(v, name) > 1 && i != pHostname {
+			t.Errorf("page %d: %q shown twice:\n%s", i, name, v)
+		}
+	}
+}
+
+func TestNetworkFormCancel(t *testing.T) {
+	h := fakeHost()
+	w := newWizard(h)
+	show(w, pNetwork)
+	press(t, w, "enter") // edit eth0
+	v := plain(w)
+	if !strings.Contains(v, "Step 5 of 7: Configure network device") {
+		t.Fatalf("form title:\n%s", v)
+	}
+	// Apply at the left end, Cancel at the right end of one row
+	var row string
+	for _, l := range strings.Split(v, "\n") {
+		if strings.Contains(l, "< Apply >") {
+			row = l
+		}
+	}
+	if !strings.Contains(row, "< Cancel >") || strings.Index(row, "< Cancel >")-strings.Index(row, "< Apply >") < 40 {
+		t.Fatalf("button row %q", row)
+	}
+	before := len(h.Changes())
+	press(t, w, "down", "right") // IPv4: static (not applied)
+	press(t, w, "up", "up")      // Enabled, then round to Cancel
+	p := w.pages[pNetwork].(*networkPage)
+	if p.fFocus != nfCancel {
+		t.Fatalf("focus %d, want Cancel", p.fFocus)
+	}
+	press(t, w, "left", "right", "enter") // ←/→ between Apply and Cancel
+	if p.mode != netOverview || !p.ifaces[0].DHCP || len(h.Changes()) != before {
+		t.Fatalf("Cancel applied something or stayed in the form: mode %d, changes %v", p.mode, h.Changes()[before:])
+	}
+	if w.cur != pNetwork || !strings.Contains(plain(w), "Step 5 of 7: Network") {
+		t.Fatalf("not back on the overview:\n%s", view(w))
+	}
+}
+
+func TestNetworkPolls(t *testing.T) {
+	h := fakeHost()
+	w := newWizard(h)
+	show(w, pNetwork)
+	p := w.pages[pNetwork].(*networkPage)
+	// The lease changes behind the page's back
+	h.Outputs["ip -4 -o addr show dev eth0 scope global"] = "2: eth0    inet 10.0.2.77/24 scope global dynamic eth0\n"
+	feed(w, netTick{p.gen - 1}) // a tick of an earlier visit: ignored
+	if strings.Contains(view(w), "10.0.2.77") {
+		t.Fatalf("stale tick polled:\n%s", view(w))
+	}
+	feed(w, netTick{p.gen})
+	if v := plain(w); !strings.Contains(v, "dhcp 10.0.2.77/24 via 10.0.2.2 (ok)") {
+		t.Fatalf("poll not shown:\n%s", v)
+	}
+	// A poll that started before an apply doesn't overwrite its status
+	stale := p.poll()().(netPolled)
+	h.Outputs["ip -4 -o addr show dev eth0 scope global"] = "2: eth0    inet 10.0.2.88/24 scope global dynamic eth0\n"
+	press(t, w, "r")
+	feed(w, stale)
+	if v := plain(w); !strings.Contains(v, "10.0.2.88") {
+		t.Fatalf("stale poll overwrote the refresh:\n%s", v)
+	}
+	// In the device form, polling goes on without leaving it
+	press(t, w, "enter")
+	h.Outputs["nmcli -t device show eth0"] = "GENERAL.STATE:30 (disconnected)\n"
+	feed(w, netTick{p.gen})
+	if v := plain(w); p.mode != netForm || !strings.Contains(v, "eth0 (disconnected)") {
+		t.Fatalf("form after a poll (mode %d):\n%s", p.mode, v)
+	}
+}
+
+// boxLines are the lines of the box (border included) of a plain view.
+func boxLines(v string) (top int, lines []string) {
+	all := strings.Split(v, "\n")
+	top = -1
+	for i, l := range all {
+		if strings.Contains(l, "┌") {
+			top = i
+		}
+		if top >= 0 {
+			lines = append(lines, l)
+			if strings.Contains(l, "└") {
+				break
+			}
+		}
+	}
+	return top, lines
+}
+
+// TestSameFrame: every page (and the summary) has the button row as the
+// last line before the bottom padding, 1 cell from the border, and the text
+// 1 cell further in. The list pages have the same box; the others fit their
+// content (smaller).
+func TestSameFrame(t *testing.T) {
+	for _, size := range [][2]int{{80, 25}, {120, 40}} {
+		w := newWizard(fakeHost())
+		w.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		top0, n0 := -1, 0
+		for i := 0; i <= len(w.pages); i++ {
+			show(w, i)
+			v := plain(w)
+			top, box := boxLines(v)
+			if i == 0 {
+				top0, n0 = top, len(box)
+			}
+			fixed := i <= pTimezone
+			if fixed && (top != top0 || len(box) != n0) || !fixed && len(box) >= n0 {
+				t.Errorf("%v page %d: box at %d with %d lines (lists: %d, %d):\n%s", size, i, top, len(box), top0, n0, v)
+				continue
+			}
+			row, below := box[len(box)-3], box[len(box)-2]
+			border := strings.Index(row, "│")
+			want := "│ < " + applyLabel + " >"
+			if i == len(w.pages) {
+				want = "< Done >"
+			}
+			if !strings.Contains(row, want) || strings.TrimSpace(strings.Trim(strings.TrimSpace(below), "│")) != "" {
+				t.Errorf("%v page %d: button row %q, below %q", size, i, row, below)
+			}
+			if i < len(w.pages) && !strings.HasPrefix(row[border:], want) {
+				t.Errorf("%v page %d: button not 1 cell from the border: %q", size, i, row)
+			}
+			// The step line: text 2 cells from the border
+			if step := box[2]; !strings.HasPrefix(step[strings.Index(step, "│"):], "│  Step ") && i < len(w.pages) {
+				t.Errorf("%v page %d: step line %q", size, i, step)
+			}
+		}
+	}
+}
+
+func TestDoneCentredAndFinishes(t *testing.T) {
+	w := newWizard(fakeHost())
+	show(w, len(w.pages))
+	_, box := boxLines(plain(w))
+	row := []rune(box[len(box)-3])
+	s := string(row)
+	in := strings.Trim(s, " ")
+	in = strings.TrimSuffix(strings.TrimPrefix(in, "│"), "│")
+	left := len(in) - len(strings.TrimLeft(in, " "))
+	right := len(in) - len(strings.TrimRight(in, " "))
+	if strings.TrimSpace(in) != "< Done >" || left-right > 1 || right-left > 1 {
+		t.Errorf("Done row %q: %d left, %d right", s, left, right)
+	}
+	press(t, w, "enter")
+	if !w.Finished() {
+		t.Fatal("Enter on Done did not finish")
 	}
 }

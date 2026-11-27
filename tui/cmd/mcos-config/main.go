@@ -116,6 +116,11 @@ func firstboot(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mcos-config: %v\n", err)
 		return 1
 	}
+	if w.Finished() {
+		// A clean console for the login prompt: leaving the alt screen
+		// would bring back what was there before (boot messages)
+		fmt.Fprint(out, clearScreen)
+	}
 	if dry != nil {
 		fmt.Fprintln(stdout, "Dry run, these changes were not made:")
 		dry.WriteChanges(stdout)
@@ -125,6 +130,9 @@ func firstboot(args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// clearScreen moves the cursor home and clears the screen and scrollback.
+const clearScreen = "\x1b[H\x1b[2J\x1b[3J"
 
 // sampleNetwork stands in for nmcli in a dry run on a machine without it.
 var sampleNetwork = map[string]string{

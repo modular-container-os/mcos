@@ -49,7 +49,7 @@ installer only asks for the target disk, and erases that disk: it lists the disk
 partitions and any Modular Container OS version installed there, with No as the
 default answer. The first boot (`mcos-config firstboot`) asks, one page after the
 other, for keyboard layout, language, timezone (each list searchable, with
-descriptions), host name, network (the ethernet devices with what they got and
+descriptions), hostname, network (the ethernet devices with what they got and
 whether the gateway answers; per device DHCP or static IPv4, DNS, speed/duplex),
 NTP server and an administrator user. root is locked; the administrator has passwordless
 `sudo`. If the setup fails, the console gets a root shell, and the setup runs again
@@ -109,9 +109,9 @@ variables, screenshots and logs.
 
 | Driver | Use | Example |
 | --- | --- | --- |
-| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.12.2.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
-| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.12.2.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
-| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.12.2.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
+| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.12.6.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
+| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.12.6.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
+| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.12.6.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
 
 The text UIs have unit tests (`cd tui && go test ./...`). Without touching the machine,
 `go run ./cmd/mcos-tui select-disk --exclude /dev/sdb --lsblk-json

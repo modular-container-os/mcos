@@ -45,6 +45,14 @@ ln -sf multi-user.target /usr/lib/systemd/system/default.target
 mkdir -p /usr/lib/systemd/system/getty.target.wants
 ln -sf ../getty@.service /usr/lib/systemd/system/getty.target.wants/getty@tty1.service
 
+# D-Bus: dbus.service is an alias of dbus-broker.service, made by enabling it,
+# i.e. a link in /etc. The system one comes from the presets at first boot,
+# but nothing applies the user presets (--global), so the user bus of a login
+# failed ("dbus.socket: Socket service dbus.service not loaded"). Both aliases
+# in /usr.
+ln -sf dbus-broker.service /usr/lib/systemd/system/dbus.service
+ln -sf dbus-broker.service /usr/lib/systemd/user/dbus.service
+
 # Keep openSUSE's shell start-up files (installed to /etc, which the image
 # doesn't ship) as factory defaults; tmpfiles copies them to /etc at boot.
 for f in profile bash.bashrc inputrc; do

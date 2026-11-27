@@ -18,6 +18,7 @@ var ntpCheck = func(server string) error { return system.CheckNTPServer(server, 
 type ntpPage struct {
 	h       system.Host
 	server  textinput.Model
+	onApply bool // focus on the button
 	busy    bool
 	failed  bool // the check failed: offer "try again" / "continue"
 	focus   int  // 0 try again, 1 continue without a check
@@ -34,7 +35,7 @@ type ntpResult struct {
 // NewNTPPage asks for the NTP server.
 func NewNTPPage() Page { return &ntpPage{} }
 
-func (p *ntpPage) Title() string { return "Time server" }
+func (p *ntpPage) Title() string { return "NTP server" }
 
 func (p *ntpPage) Load(h system.Host) {
 	p.h = h
@@ -73,7 +74,8 @@ func (p *ntpPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 				if p.focus == 1 {
 					return p, done
 				}
-				p.failed, p.err = false, nil
+				// Try again: back to the field
+				p.failed, p.err, p.onApply = false, nil, false
 				return p, p.server.Focus()
 			}
 			return p, nil
@@ -81,7 +83,19 @@ func (p *ntpPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 		switch msg.String() {
 		case "esc":
 			return p, back
+		case "tab", "down", "shift+tab", "up":
+			p.onApply = !p.onApply
+			if p.onApply {
+				p.server.Blur()
+				return p, nil
+			}
+			return p, p.server.Focus()
 		case "enter":
+			if !p.onApply {
+				p.onApply = true
+				p.server.Blur()
+				return p, nil
+			}
 			server := strings.TrimSpace(p.server.Value())
 			if server == "" {
 				server = system.DefaultNTPServer
@@ -96,6 +110,13 @@ func (p *ntpPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 				return ntpResult{server, ntpCheck(server)}, nil
 			})
 		}
+		if p.onApply {
+			return p, nil // no typing on the button
+		}
+		p.err = nil
+	}
+	if p.onApply {
+		return p, nil
 	}
 	var cmd tea.Cmd
 	p.server, cmd = p.server.Update(msg)
@@ -103,29 +124,34 @@ func (p *ntpPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 }
 
 func (p *ntpPage) View(width, height int) string {
-	out := []string{
-		theme.Title.Render("NTP server"),
-		"",
-		field("Server", 8, p.server, !p.failed, width),
-		"",
-	}
+	out := []string{field("Server", 8, p.server, !p.failed && !p.onApply, width)}
 	switch {
-	case p.busy:
-		out = append(out, theme.Dim.Render("Checking the server..."))
 	case p.failed:
-		out = append(out, theme.Notice.Render("The server could not be validated."), errorLine(p.err, width), "",
-			theme.Buttons([]string{"Try again", "Continue without a check"}, p.focus))
+		out = append(out, "", theme.Notice.Render("The server could not be validated."), errorLine(p.err, width))
 	case p.err != nil:
-		out = append(out, errorLine(p.err, width))
+		out = append(out, "", errorLine(p.err, width))
 	}
 	return strings.Join(out, "\n")
+}
+
+// Footer: Apply and continue (it checks the server), or after a failed
+// check "Try again" / "Continue without a check".
+func (p *ntpPage) Footer(width int) string {
+	if p.failed {
+		return theme.FlushButtons([]string{"Try again", "Continue without a check"}, p.focus)
+	}
+	status := ""
+	if p.busy {
+		status = "Checking the server..."
+	}
+	return footer(width, button(applyLabel, p.onApply && !p.busy), status)
 }
 
 func (p *ntpPage) Help() string {
 	if p.failed {
 		return "←/→ choose   Enter confirm"
 	}
-	return "Enter apply and check   Esc back"
+	return "Tab/↑/↓ move   Enter next / apply and check   Esc back"
 }
 
 func (p *ntpPage) Summary() []Line {

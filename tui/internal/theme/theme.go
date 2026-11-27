@@ -21,10 +21,13 @@ const (
 
 // Styles of the boxes and texts in them.
 var (
-	headerStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.BrightWhite).Background(lipgloss.Blue).Padding(0, 1)
-	helpStyle     = lipgloss.NewStyle().Foreground(lipgloss.White).Padding(0, 1)
-	Box           = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(lipgloss.Cyan).Padding(1, 2)
-	WarnBox       = Box.BorderForeground(lipgloss.BrightRed)
+	headerStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.BrightWhite).Background(lipgloss.Blue).Padding(0, 1)
+	helpStyle   = lipgloss.NewStyle().Foreground(lipgloss.White).Padding(0, 1)
+	Box         = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(lipgloss.Cyan).Padding(1, 2)
+	WarnBox     = Box.BorderForeground(lipgloss.BrightRed)
+	// FormBox has room for a bottom button row 1 cell from the border
+	// (mcos-config indents the text above it by one more)
+	FormBox       = Box.Padding(1, 1)
 	Title         = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.BrightCyan)
 	Danger        = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.BrightRed)
 	Notice        = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.BrightYellow)
@@ -32,6 +35,8 @@ var (
 	Selected      = lipgloss.NewStyle().Reverse(true).Bold(true)
 	buttonStyle   = lipgloss.NewStyle().Padding(0, 1)
 	focusedButton = buttonStyle.Reverse(true).Bold(true)
+	flushButton   = lipgloss.NewStyle()
+	focusedFlush  = flushButton.Reverse(true).Bold(true)
 )
 
 // Header is the top bar: the title on the left, the version on the right.
@@ -75,6 +80,20 @@ func Buttons(labels []string, focus int) string {
 		s := buttonStyle
 		if i == focus {
 			s = focusedButton
+		}
+		parts[i] = s.Render("< " + l + " >")
+	}
+	return strings.Join(parts, "   ")
+}
+
+// FlushButtons is Buttons without the padding around each button, so a
+// row starts and ends flush with the text above it.
+func FlushButtons(labels []string, focus int) string {
+	parts := make([]string, len(labels))
+	for i, l := range labels {
+		s := flushButton
+		if i == focus {
+			s = focusedFlush
 		}
 		parts[i] = s.Render("< " + l + " >")
 	}

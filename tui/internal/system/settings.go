@@ -88,9 +88,9 @@ var hostnameRe = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])
 func CheckHostname(name string) error {
 	switch {
 	case name == "":
-		return fmt.Errorf("the host name must not be empty")
+		return fmt.Errorf("the hostname must not be empty")
 	case len(name) > 253 || !hostnameRe.MatchString(name):
-		return fmt.Errorf("host name: letters, digits and '-', labels separated by '.'")
+		return fmt.Errorf("hostname: letters, digits and '-', labels separated by '.'")
 	}
 	return nil
 }

@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"mcos/tui/internal/system"
-	"mcos/tui/internal/theme"
 )
 
 const (
@@ -136,21 +135,24 @@ func (p *userPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 
 func (p *userPage) View(width, height int) string {
 	out := []string{
-		theme.Title.Render("Administrator user"),
 		"root logins are disabled; this user administers the system with sudo.",
 		"",
 	}
 	for i := range p.inputs {
 		out = append(out, field(userLabels[i], 17, p.inputs[i], i == p.focus, width))
 	}
-	out = append(out, "", button("Create and continue", p.focus == fCreate), "")
-	switch {
-	case p.busy:
-		out = append(out, theme.Dim.Render("Creating the user..."))
-	case p.err != nil:
-		out = append(out, errorLine(p.err, width))
+	if p.err != nil {
+		out = append(out, "", errorLine(p.err, width))
 	}
 	return strings.Join(out, "\n")
+}
+
+func (p *userPage) Footer(width int) string {
+	status := ""
+	if p.busy {
+		status = "Creating the user..."
+	}
+	return footer(width, button(applyLabel, p.focus == fCreate && !p.busy), status)
 }
 
 func (p *userPage) Help() string {

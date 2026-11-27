@@ -3,6 +3,7 @@ package system
 import (
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -144,9 +145,31 @@ func addProfile(h Host, i Iface) error {
 		return err
 	}
 	if i.Enabled {
-		_ = h.Exec("", "nmcli", "--wait", "20", "connection", "up", i.Device)
+		activate(h, i.Device)
 	}
 	return nil
+}
+
+// activate brings the profile of dev up. Activating applies the link
+// settings, which can drop the carrier for a moment, so the activation can
+// fail: then, once the link is back, it tries once more. Failures are left
+// to the status shown afterwards (and to autoconnect).
+func activate(h Host, dev string) {
+	if h.Exec("", "nmcli", "--wait", "20", "connection", "up", dev) == nil {
+		return
+	}
+	deadline := time.Now().Add(CarrierWait)
+	for {
+		code, _ := deviceState(h, dev)
+		if code != stateUnavailable && code != 0 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return // no link (no cable)
+		}
+		time.Sleep(PollPause)
+	}
+	_ = h.Exec("", "nmcli", "--wait", "20", "connection", "up", dev)
 }
 
 // ethernetProfiles are the ethernet connection profiles: UUID -> name.
@@ -218,25 +241,38 @@ type DevStatus struct {
 	GatewayOK bool
 }
 
-// deviceState is NetworkManager's state of a device ("connected",
-// "connecting (getting IP configuration)", ...), from all of
+// NetworkManager device states (GENERAL.STATE, the number before the text)
+const (
+	stateUnavailable  = 20 // no carrier
+	stateDisconnected = 30
+	statePrepare      = 40 // 40..90: activating
+	stateActivated    = 100
+)
+
+// deviceState is the state of dev: the code, and the text without it
+// ("connected", "connecting (getting IP configuration)"); 0 when unknown.
+// The code decides, as the text may be translated. It reads all of
 // "nmcli -t device show", which needs no field names.
-func deviceState(h Host, dev string) string {
+func deviceState(h Host, dev string) (int, string) {
 	out, err := h.Query("nmcli", "-t", "device", "show", dev)
 	if err != nil {
-		return ""
+		return 0, ""
 	}
 	for _, l := range lines(out) {
 		if f := splitTerse(l); len(f) == 2 && f[0] == "GENERAL.STATE" {
 			// "100 (connected)", "70 (connecting (getting IP configuration))"
 			v := strings.TrimSpace(f[1])
+			code := 0
+			if n, _, ok := strings.Cut(v, " "); ok {
+				code, _ = strconv.Atoi(n)
+			}
 			if i := strings.Index(v, "("); i >= 0 && strings.HasSuffix(v, ")") {
 				v = v[i+1 : len(v)-1]
 			}
-			return v
+			return code, v
 		}
 	}
-	return ""
+	return 0, ""
 }
 
 // deviceAddresses are the global IPv4 addresses and the default gateway of a
@@ -274,11 +310,19 @@ func deviceAddresses(h Host, dev string) (addrs []string, gateway string) {
 // cable).
 func DeviceStatus(h Host, dev string, wait time.Duration) DevStatus {
 	var s DevStatus
-	deadline := time.Now().Add(wait)
+	start := time.Now()
+	deadline := start.Add(wait)
 	for {
-		s.State = deviceState(h, dev)
+		var code int
+		code, s.State = deviceState(h, dev)
 		s.Addresses, s.Gateway = deviceAddresses(h, dev)
-		getting := strings.HasPrefix(s.State, "connecting") || s.State == "connected"
+		getting := code >= statePrepare && code <= stateActivated
+		// Right after an apply, the link may be down for a moment (link
+		// settings applied) until autoconnect starts again: wait a little,
+		// but not for a cable that isn't there.
+		if (code == stateUnavailable || code == stateDisconnected) && wait > 0 && time.Since(start) < CarrierWait {
+			getting = true
+		}
 		if len(s.Addresses) > 0 || !getting || !time.Now().Before(deadline) {
 			break
 		}
@@ -297,10 +341,12 @@ func DeviceStatus(h Host, dev string, wait time.Duration) DevStatus {
 }
 
 // PingPause is the wait between gateway pings, PollPause between looks for
-// an address (shorter in tests).
+// an address, CarrierWait how long a link may be down after an apply
+// (shorter in tests).
 var (
-	PingPause = time.Second
-	PollPause = time.Second
+	PingPause   = time.Second
+	PollPause   = time.Second
+	CarrierWait = 10 * time.Second
 )
 
 // DHCPWait is how long to wait for a DHCP lease after activating a device.

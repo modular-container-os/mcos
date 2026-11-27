@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"mcos/tui/internal/system"
-	"mcos/tui/internal/theme"
 )
 
 // hostnamePage sets the static host name.
@@ -23,7 +22,7 @@ type hostnamePage struct {
 // NewHostnamePage asks for the host name.
 func NewHostnamePage() Page { return &hostnamePage{} }
 
-func (p *hostnamePage) Title() string { return "Host name" }
+func (p *hostnamePage) Title() string { return "Hostname" }
 
 func (p *hostnamePage) Load(h system.Host) {
 	p.h = h
@@ -88,21 +87,19 @@ func (p *hostnamePage) Update(msg tea.Msg) (Page, tea.Cmd) {
 }
 
 func (p *hostnamePage) View(width, height int) string {
-	out := []string{
-		theme.Title.Render("Host name"),
-		"",
-		field("Host name", 10, p.input, !p.onApply, width),
-		"",
-		button("Apply and continue", p.onApply),
-		"",
-	}
-	switch {
-	case p.busy:
-		out = append(out, theme.Dim.Render("Applying..."))
-	case p.err != nil:
-		out = append(out, errorLine(p.err, width))
+	out := []string{field("Hostname", 9, p.input, !p.onApply, width)}
+	if p.err != nil {
+		out = append(out, "", errorLine(p.err, width))
 	}
 	return strings.Join(out, "\n")
+}
+
+func (p *hostnamePage) Footer(width int) string {
+	status := ""
+	if p.busy {
+		status = "Applying..."
+	}
+	return footer(width, button(applyLabel, p.onApply && !p.busy), status)
 }
 
 func (p *hostnamePage) Help() string { return "Tab/↑/↓ move   Enter next / apply   Esc back" }
@@ -112,5 +109,5 @@ func (p *hostnamePage) Summary() []Line {
 	if v == "" {
 		v = "not set"
 	}
-	return []Line{{"Host name", v}}
+	return []Line{{"Hostname", v}}
 }
