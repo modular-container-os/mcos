@@ -3,8 +3,9 @@
 # - Passes the UKI explicitly: when booted from CD via El Torito the firmware
 #   device path has no GPT partition, so the stub can't set StubDevicePartUUID
 #   and systemd-sysinstall can't find the running kernel on its own.
-# - Interactively, asks only for the target disk (dialog; all other questions
-#   are asked at first boot of the installed system), and wipes it before
+# - Interactively, asks only for the target disk (mcos-tui, falling back to
+#   dialog if it fails; all other questions are asked at first boot of the
+#   installed system), and wipes it before
 #   systemd-sysinstall runs: repartitioning a disk that still has partitions
 #   races with udev re-reading it ("Failed to create new partition: Device or
 #   resource busy" on Hyper-V); on an empty disk it doesn't.
@@ -15,8 +16,17 @@ export TERM=${TERM:-linux}
 D=(dialog --stdout --backtitle "Modular Container OS installer")
 
 # The boot medium is the disk (or loop device) that backs /usr.
+# findmnt's SOURCE of /usr is the initrd's name of the verity device
+# (/dev/mapper/usr), a symlink from device-mapper's udev rules; 0.11.0 lacked
+# them and lost it after the switch to the real root. The kernel's own node
+# (/dev/dm-N, from MAJ:MIN in sysfs) doesn't depend on udev at all.
 medium_disk() {
-    lsblk -sprno NAME,TYPE "$(findmnt -no SOURCE /usr)" | awk '$2 == "disk" || $2 == "loop" { d = $1 } END { print d }'
+    local majmin name
+    majmin=$(findmnt -no MAJ:MIN /usr) || return
+    majmin=${majmin//[[:space:]]/}
+    name=$(sed -n 's/^DEVNAME=//p' "/sys/dev/block/$majmin/uevent" 2>/dev/null)
+    [[ -n $name ]] || { echo "No block device found for /usr ($majmin)." >&2; return 1; }
+    lsblk -sprno NAME,TYPE "/dev/$name" | awk '$2 == "disk" || $2 == "loop" { d = $1 } END { print d }'
 }
 
 find_uki() {
@@ -104,24 +114,64 @@ remove_stale_boot_entries() {
     done
 }
 
-args=("$@")
-target=
-if [[ -t 0 ]] && ((${#args[@]} == 0)); then
-    # The target disk is the only question here; keyboard layout, language,
-    # timezone and everything else are asked at first boot (mcos-firstboot).
+# Fallback for tui_choose_target: the same question with dialog; prints the
+# confirmed disk, or returns 3 for "reboot".
+dialog_choose_target() {
+    local target
     while :; do
         target=$(choose_disk) || target=
         if [[ -z $target ]]; then
-            "${D[@]}" --yesno "No disk selected. Leave the installer and reboot?" 7 60 >/dev/null && exec systemctl reboot
+            "${D[@]}" --yesno "No disk selected. Leave the installer and reboot?" 7 60 >/dev/null && return 3
             continue
         fi
         "${D[@]}" --defaultno --yesno "ALL DATA on $target will be erased.\n\nInstall Modular Container OS on this disk?" 9 64 >/dev/null && break
     done
+    echo "$target"
+}
+
+# The target disk question in mcos-tui (tui/ in the source tree): disk list,
+# then a confirmation that shows what is on the disk. Prints the confirmed disk,
+# or returns 3 for "reboot" (mcos-tui's exit code). Returns 1 if mcos-tui is
+# missing, fails or answers something that isn't an installable disk.
+tui_choose_target() {
+    local tui=/usr/libexec/mcos/mcos-tui medium target rc
+    [[ -x $tui ]] || return 1
+    medium=$(medium_disk)
+    target=$("$tui" select-disk --exclude "$medium")
+    rc=$?
+    ((rc == 3)) && return 3
+    if ((rc != 0)) || [[ ! -b $target || $target == "$medium" ]]; then
+        echo "mcos-tui failed (exit code $rc, answer '$target')." >&2
+        return 1
+    fi
+    echo "$target"
+}
+
+args=("$@")
+target=
+# Before any question: if the medium or its UKI can't be found, there is no
+# point in choosing (and confirming) a disk.
+uki=$(find_uki) || uki=
+if [[ -n $uki && -t 0 ]] && ((${#args[@]} == 0)); then
+    # The target disk is the only question here; keyboard layout, language,
+    # timezone and everything else are asked at first boot (mcos-firstboot).
+    # lsblk takes partition labels and file systems from the udev database.
+    udevadm settle --timeout=30 || true
+    target=$(tui_choose_target)
+    rc=$?
+    if ((rc != 0 && rc != 3)); then
+        echo "Falling back to the dialog installer." >&2
+        sleep 2
+        target=$(dialog_choose_target)
+        rc=$?
+    fi
+    # (not in the functions: exec in a $(...) subshell would go on installing)
+    ((rc == 3)) && exec systemctl reboot
     clear
     args=(--erase=yes --confirm=no "$target")
 fi
 
-if uki=$(find_uki); then
+if [[ -n $uki ]]; then
     echo "Installing kernel image: ${uki##*/}"
     remove_stale_boot_entries "$target"
     for attempt in 1 2; do

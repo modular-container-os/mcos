@@ -44,7 +44,10 @@ releases.
 
 Boot the ISO on a UEFI machine with Secure Boot off (Hyper-V: Generation 2 VM;
 Secure Boot support is on the [roadmap](docs/roadmap.md#9-secure-boot)). The
-installer only asks for the target disk, and erases that disk. The first boot asks
+installer only asks for the target disk, and erases that disk: it lists the disks
+(not the installer medium) with what is on them, and before erasing one it shows its
+partitions and any Modular Container OS version installed there, with No as the
+default answer. The first boot asks
 for keyboard layout, language, timezone, an administrator user, network and NTP server.
 root is locked; the administrator has passwordless `sudo`.
 
@@ -67,7 +70,7 @@ and after 3 failed tries falls back to the previous version.
 The base OS carries no workload-specific packages. A workload such as RKE2 or Docker
 is meant to come as a system extension (systemd-sysext, an overlay on `/usr`) that
 brings its own dependencies, e.g. for RKE2 with Longhorn: `open-iscsi`, `nfs-client`
-and `cryptsetup`. Kernel modules (`iscsi_tcp`, `nfs`, `dm_crypt`) stay in the base
+and `cryptsetup` (the base only has `libcryptsetup12`, which systemd needs for dm-verity). Kernel modules (`iscsi_tcp`, `nfs`, `dm_crypt`) stay in the base
 kernel. An extension:
 
 - is built from the same pinned package set as the base, with a matching
@@ -88,6 +91,7 @@ kernel. An extension:
 | `mkosi.conf`, `mkosi.*` | Image definition and build scripts |
 | `mkosi.repart/` | Partitions of the ISO |
 | `mkosi.extra/` | Files added to the image: installer, first boot, `mcos-update`, partition layout and update definitions of the installed system |
+| `tui/` | `mcos-tui`, the installer's text UI in Go ([Bubble Tea](https://github.com/charmbracelet/bubbletea)): disk selection and confirmation. Its modules come from the build folder |
 | `bootmenu/` | Boot menu pieces of the ISO |
 | `tests/` | Local KVM test drivers |
 
@@ -101,11 +105,15 @@ variables, screenshots and logs.
 
 | Driver | Use | Example |
 | --- | --- | --- |
-| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.11.0.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
-| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.11.0.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
-| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.11.0.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
+| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.11.2.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
+| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.11.2.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
+| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.11.2.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
 
-They are drivers for manual runs, not yet an automated suite (see the
+The text UI has unit tests (`cd tui && go test ./...`); `go run ./cmd/mcos-tui select-disk
+--exclude /dev/sdb --lsblk-json internal/disks/testdata/mixed.json` shows it with test
+disks, without touching real ones.
+
+The QEMU drivers are for manual runs, not yet an automated suite (see the
 [roadmap](docs/roadmap.md#7-end-to-end-tests)).
 
 ## Roadmap

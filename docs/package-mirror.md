@@ -38,7 +38,7 @@ commit (`/opt/mkosi` in the builder container, `MKOSI_COMMIT` in `docker/Dockerf
 | --- | --- | --- |
 | Builder container `docker/Dockerfile` | ~40 tools (zypper, systemd-repart/ukify 261, mtools, createrepo_c …) | was `opensuse/tumbleweed:latest` + `zypper dup`, unpinned. Stays separate from the image packages: these tools build the image, they aren't in it |
 | Image `/usr` | `Packages=` in `mkosi.conf`, plus `filesystem` and `openSUSE-release`, which mkosi adds (`mkosi/distribution/opensuse.py`, `install()`), plus dependencies | zypper inside mkosi's sandbox |
-| Build overlay for `mkosi.build.chroot` | `BuildPackages=` (gcc, gnu-efi, systemd-ukify, systemd-boot, glibc-i18ndata) | same repositories |
+| Build overlay for `mkosi.build.chroot` | `BuildPackages=` (go, gcc, gnu-efi, systemd-ukify, systemd-boot, glibc-i18ndata) | same repositories |
 | Default initrd | mkosi's list `mkosi/resources/mkosi-initrd/mkosi.conf.d/opensuse.conf` + kernel modules | same repositories |
 
 - **Repositories:** mkosi writes `/etc/zypp/repos.d/mkosi.repo` in its sandbox
@@ -78,7 +78,8 @@ sources/tumbleweed.repo ──► throwaway mkosi build in it, ─────�
 | `lock` | one line per RPM, `name-epoch:version-release.arch sha256 rpms/<file>` |
 | `manifest.json` | the fetch build's mkosi manifest |
 | `keys/` | the packages' signing keys |
-| `SOURCE` | `id=`, `url=`, `fetched=` (date), `builder_image=` (image ID), `builder_os=`, `mkosi=` (commit), `builder_sha256=` |
+| `gomod/` | the Go modules of `tui/` (mcos-tui), as a Go module download cache (`gomod/cache/download`, about 5 MB); pinned by `tui/go.sum` in git |
+| `SOURCE` | `id=`, `url=`, `fetched=` (date), `builder_image=` (image ID), `builder_os=`, `mkosi=` (commit), `go_modules=` (Go of the builder, sha256 of `tui/go.sum`), `builder_sha256=` |
 | `builder.tar.gz` | `docker save` of `mcos-builder:<id>` (gzip, which `docker load` reads without extra tools) |
 
 **ID:** `tw-<version of openSUSE-release>`, for example `tw-20261113`. The version of
@@ -104,6 +105,10 @@ state the folder holds even though it was fetched from the moving `repo/oss`.
      build. Afterwards the cache holds all the RPMs; the built image is discarded. A
      separate list for `zypper --download-only` would slowly drift away from mkosi's
      implicit packages and the initrd list.
+   - **Go modules** (before the fetch build): `go mod download` of `tui/` from
+     `proxy.golang.org` into `gomod/` with the builder's `go`, then `go mod verify`;
+     only the download cache (zips and `go.mod` files) is kept. The fetch build
+     compiles mcos-tui from it, which proves the folder has every module.
    - It checks that every package of the manifest has an RPM, writes `lock`,
      `repodata/` and `SOURCE`, and only then moves the result into `DIR` (with
      `--force` replacing what was there).
@@ -136,7 +141,14 @@ and `lock` (an earlier build folder), never an arbitrary non-empty directory.
 - **Initrd:** `SandboxTrees=` and `LocalMirror=` have universal scope, so the default
   initrd sub-image uses the same repository file and mount.
 - **Lock check:** before mkosi runs, every RPM is checked against `lock` (same files,
-  same sha256); the build stops on a mismatch.
+  same sha256); the build stops on a mismatch. A folder without `gomod/` (made before
+  mcos-tui) needs `./prepare.sh --force`.
+- **Go modules:** `--build-sources=.,/mirror/gomod:.gomod` (`build_sources` in
+  `docker/mirror.sh`; setting the option replaces mkosi's default, so the project `.`
+  is listed too) mounts `gomod/` at `$SRCDIR/.gomod` for `mkosi.build.chroot`. It
+  builds mcos-tui with the `go` package of `BuildPackages=`, `GOPROXY=file://…/.gomod/cache/download`,
+  `GOTOOLCHAIN=local` and `-mod=readonly`: every module is checked against `tui/go.sum`,
+  nothing comes from the network.
 - **Offline:** the container runs with `docker run --network=none`. Any access to an
   online repository then fails instead of quietly mixing packages. (`./build.sh --shell`
   stays online.)
@@ -159,7 +171,8 @@ and `lock` (an earlier build folder), never an arbitrary non-empty directory.
 
 ### Git and releases
 
-- Tracked: `sources/` and the static `mkosi.sandbox/`.
+- Tracked: `sources/`, the static `mkosi.sandbox/` and `tui/go.mod`, `tui/go.sum`
+  (the Go modules themselves are in the build folder).
 - Not in git: build folders. `mirror/` in the project is ignored and a handy place
   for them.
 - A release is the git tag, plus next to the ISO a tarball of its build folder

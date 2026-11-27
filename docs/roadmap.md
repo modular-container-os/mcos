@@ -34,7 +34,12 @@ padding, ISO 9660 volume size).
 - The ISO's boot menu offers "Install" (the UKI plus the `install.addon.efi`
   cmdline addon) and "Boot from hard disk" (`bootmenu/hdboot.c`).
 - The installer (`mkosi.extra/usr/libexec/mcos/sysinstall`, around
-  systemd-sysinstall) only asks for the target disk and erases it.
+  systemd-sysinstall) only asks for the target disk and erases it. The question is
+  `mcos-tui select-disk` (`tui/`, Go with Bubble Tea): the disks with what is on
+  them, and a confirmation that lists the disk's partitions and an installed MCOS
+  version. If mcos-tui fails, the installer falls back to the old `dialog` question.
+- Next for `mcos-tui`: the first-boot screens (`console-setup`, `firstboot`, still
+  `dialog`) as further subcommands, then `dialog` can leave the image.
 - The first boot of the installed system (`mcos-firstboot`) asks for keyboard
   layout, language, timezone, an administrator user, network and NTP server.
   root is locked; the administrator has passwordless `sudo`.
@@ -59,7 +64,12 @@ Open: an install and update test on KVM and Hyper-V (step 7).
 
 The base carries no workload-specific packages. The Longhorn dependencies
 (`open-iscsi`, `nfs-client`, `cryptsetup`) left the base in 0.10.1; their kernel
-modules stay in the base kernel.
+modules stay in the base kernel. `cryptsetup` and `veritysetup` had also brought
+`device-mapper`, whose udev rules create the `/dev/mapper/*` names, and
+`libcryptsetup12`, which systemd loads at run time for dm-verity. Without them
+the installer of 0.11.0 couldn't find its medium, and couldn't set up the new
+`/usr` ("Failed to decrypt/set up image: Operation not supported"). Since 0.11.2
+both are back (the library only; the `cryptsetup` CLI comes with the extension).
 
 ## 6. System extensions
 

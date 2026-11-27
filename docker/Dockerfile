@@ -10,6 +10,8 @@ FROM opensuse/tumbleweed:latest
 # Only the Tumbleweed oss repository; dup brings the base image to its latest state
 # (Some of these libraries are only loaded at run time by systemd's tools, so
 # nothing depends on them: libtss2 for "systemd-measure sign" in ukify, for example.)
+# go: ../prepare.sh downloads the Go modules of ../tui into the build folder (the
+# image's mcos-tui is compiled with the go package of BuildPackages=).
 RUN zypper --non-interactive removerepo --all \
  && zypper --non-interactive addrepo \
         https://download.opensuse.org/tumbleweed/repo/oss/ oss \
@@ -29,6 +31,7 @@ RUN zypper --non-interactive removerepo --all \
         findutils \
         gawk \
         git-core \
+        go \
         grub2-common \
         keyutils \
         kmod \

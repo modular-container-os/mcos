@@ -13,3 +13,7 @@ __pycache__/
 # Build folders (./prepare.sh DIR, docs/package-mirror.md) are never in git;
 # mirror/ in the project is a handy place for them.
 /mirror/
+
+# Mount point of the build folder's Go modules in mkosi's build sandbox
+# (build_sources in docker/mirror.sh; build.sh and prepare.sh remove it)
+/.gomod/

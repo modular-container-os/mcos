@@ -18,6 +18,8 @@
 #   coming quietly from the internet.
 # - --local-mirror=: mkosi's package manager sandbox doesn't see /mirror, this
 #   bind-mounts the folder.
+# - --build-sources=: the folder's Go modules (gomod/) for mcos-tui, built by
+#   mkosi.build.chroot.
 # - After the build, the image's packages are compared with the fetch build's
 #   (DIR/manifest.json).
 # - State stays off the container's overlay file system: mkosi.output, mkosi.cache
@@ -80,9 +82,13 @@ in_container "$image" none "$dir" ro "mkosi.output mkosi.cache mkosi.pkgcache" '
     check_lock
     mkosi --tools-tree= --workspace-directory=/workspace \
         --local-mirror=file:///mirror \
+        "$(build_sources /mirror/gomod)" \
         --environment=MCOS_PACKAGES="$id" \
         --manifest-format=json \
-        "$@" -f build || exit
+        "$@" -f build
+    rc=$?
+    rmdir .gomod 2>/dev/null # mount point of build_sources
+    ((rc == 0)) || exit $rc
 
     manifest=$(ls -t mkosi.output/mcos-*.manifest | head -n1)
     if ! diff=$(diff <(manifest_packages /mirror/manifest.json) <(manifest_packages "$manifest")); then

@@ -21,6 +21,7 @@
 #   lock                 NEVRA, sha256 and file of each RPM
 #   manifest.json        the fetch build's mkosi manifest
 #   keys/                signing keys
+#   gomod/               Go modules of tui/ (module download cache, see tui/go.sum)
 #   SOURCE               ID (tw-<version of openSUSE-release>), where, when and
 #                        with what it was fetched
 #   builder.tar.gz       the builder image ("docker save")
@@ -108,15 +109,21 @@ mkdir -p "$tmp"/{sandbox/etc/zypp/repos.d,sandbox/etc/pki/rpm-gpg,pkgcache,cache
 cp sources/tumbleweed.repo "$tmp/sandbox/etc/zypp/repos.d/mkosi.repo"
 cp sources/keys/* "$tmp/sandbox/etc/pki/rpm-gpg/"
 
+# The fetch build compiles mcos-tui from these too, so it proves they are complete
+echo "Downloading the Go modules of tui/ (tui/go.sum)"
+download_go_modules "$tmp/new/gomod" || die "Downloading the Go modules failed"
+
 # --sandbox-tree= first: drop mkosi.sandbox/ (the build's repository file)
 echo "Fetching the packages of a build from $url"
 mkosi --tools-tree= --workspace-directory=/workspace \
     --sandbox-tree= --sandbox-tree="$tmp/sandbox" \
+    "$(build_sources "$tmp/new/gomod")" \
     --package-cache-directory="$tmp/pkgcache" \
     --cache-directory="$tmp/cache" \
     --output-directory="$tmp/output" \
     --manifest-format=json \
     -f build
+rmdir .gomod 2>/dev/null || true # mount point of build_sources
 
 find "$tmp/pkgcache" -name '*.rpm' -exec mv -t "$tmp/new/rpms" {} +
 compgen -G "$tmp/new/rpms/*.rpm" >/dev/null || die "The build left no packages in its package cache"
@@ -148,6 +155,7 @@ fetched=$(date -u +%FT%TZ)
 builder_image=$BUILDER_IMAGE
 builder_os=Tumbleweed $(. /etc/os-release && echo "$VERSION_ID")
 mkosi=$(git -C /opt/mkosi rev-parse HEAD)
+go_modules=$(go version) (builder), tui/go.sum $(sha256sum <tui/go.sum | cut -d' ' -f1)
 EOF
 
 # Replace the folder's contents only now that the fetch succeeded (--force)
