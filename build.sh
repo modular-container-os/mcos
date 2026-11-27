@@ -60,6 +60,10 @@ id=$(sed -n 's/^id=//p' "$dir/SOURCE")
 sum=$(sed -n 's/^builder_sha256=//p' "$dir/SOURCE")
 [[ -n $id && -n $sum ]] || die "$dir/SOURCE has no id= or builder_sha256=: run ./prepare.sh --force $dir"
 [[ -f $dir/builder.tar.gz ]] || die "$dir/builder.tar.gz (the builder image) not found"
+# The folder's Go modules (gomod/) are those of tui/go.sum at prepare time
+gosum=$(sed -n 's/^go_modules=.* tui\/go.sum \([0-9a-f]*\)$/\1/p' "$dir/SOURCE")
+[[ $gosum == "$(sha256sum <tui/go.sum | cut -d' ' -f1)" ]] ||
+    die "tui/go.sum changed since $dir was prepared (other Go modules): run ./prepare.sh --force $dir"
 
 echo "Loading the builder image of $id from $dir"
 (cd "$dir" && echo "$sum  builder.tar.gz" | sha256sum --check --quiet --strict) ||

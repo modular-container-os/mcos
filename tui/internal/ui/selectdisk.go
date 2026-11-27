@@ -1,3 +1,4 @@
+// Package ui holds the screens of mcos-tui, the installer's text UI.
 package ui
 
 import (
@@ -8,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"mcos/tui/internal/disks"
+	"mcos/tui/internal/theme"
 )
 
 // Action is how the disk selection ended.
@@ -38,7 +40,7 @@ const (
 
 // SelectDisk asks for the target disk and confirms that it gets erased.
 type SelectDisk struct {
-	header Header
+	header theme.Header
 	osName string
 	list   Lister
 
@@ -57,7 +59,7 @@ type SelectDisk struct {
 
 // NewSelectDisk loads the disks with list; header is the top bar, osName goes
 // into the questions ("Install <osName> on which disk?").
-func NewSelectDisk(header Header, osName string, list Lister) *SelectDisk {
+func NewSelectDisk(header theme.Header, osName string, list Lister) *SelectDisk {
 	m := &SelectDisk{header: header, osName: osName, list: list}
 	m.reload()
 	return m
@@ -162,12 +164,12 @@ func (m *SelectDisk) View() tea.View {
 		box = m.confirmBox()
 		help = "←/→ Tab choose   Enter confirm   Esc back"
 	case rebootView:
-		box = boxStyle.Render(lipgloss.JoinVertical(lipgloss.Center,
-			titleStyle.Render("Leave the installer and reboot?"), "",
-			buttons([]string{"Yes", "No"}, m.focus)))
+		box = theme.Box.Render(lipgloss.JoinVertical(lipgloss.Center,
+			theme.Title.Render("Leave the installer and reboot?"), "",
+			theme.Buttons([]string{"Yes", "No"}, m.focus)))
 		help = "←/→ Tab choose   Enter confirm   Esc back"
 	}
-	v := tea.NewView(screen(m.width, m.height, m.header, box, help))
+	v := tea.NewView(theme.Screen(m.width, m.height, m.header, box, help))
 	v.AltScreen = true
 	return v
 }
@@ -175,23 +177,23 @@ func (m *SelectDisk) View() tea.View {
 func (m *SelectDisk) maxBoxWidth() int {
 	w := m.width
 	if w <= 0 {
-		w = defaultWidth
+		w = theme.DefaultWidth
 	}
-	// border and padding of boxStyle
+	// border and padding of theme.Box
 	return max(w-2-4-2, 20)
 }
 
 func (m *SelectDisk) listBox() string {
-	title := titleStyle.Render(fmt.Sprintf("Install %s on which disk?", m.osName))
+	title := theme.Title.Render(fmt.Sprintf("Install %s on which disk?", m.osName))
 	if m.err != nil {
-		return warnBoxStyle.Render(lipgloss.JoinVertical(lipgloss.Left, title, "",
-			dangerStyle.Render("Could not list the disks:"), truncate(m.err.Error(), m.maxBoxWidth()),
-			"", dimStyle.Render("Press r to try again.")))
+		return theme.WarnBox.Render(lipgloss.JoinVertical(lipgloss.Left, title, "",
+			theme.Danger.Render("Could not list the disks:"), theme.Truncate(m.err.Error(), m.maxBoxWidth()),
+			"", theme.Dim.Render("Press r to try again.")))
 	}
 	if len(m.disks) == 0 {
-		return warnBoxStyle.Render(lipgloss.JoinVertical(lipgloss.Left, title, "",
-			dangerStyle.Render("No disk found to install on."), "",
-			dimStyle.Render("Attach a disk and press r to rescan.")))
+		return theme.WarnBox.Render(lipgloss.JoinVertical(lipgloss.Left, title, "",
+			theme.Danger.Render("No disk found to install on."), "",
+			theme.Dim.Render("Attach a disk and press r to rescan.")))
 	}
 
 	// Columns: path, size, model, transport, [tag]
@@ -218,20 +220,20 @@ func (m *SelectDisk) listBox() string {
 			marker = "> "
 		}
 		row := marker + strings.Join([]string{
-			pad(d.Path, wPath),
-			pad(disks.HumanSize(d.Size), wSize),
-			pad(truncate(d.Name(), wModel), wModel),
-			pad(d.Tran, wTran),
-			pad("["+d.Tag()+"]", wTag),
+			theme.Pad(d.Path, wPath),
+			theme.Pad(disks.HumanSize(d.Size), wSize),
+			theme.Pad(theme.Truncate(d.Name(), wModel), wModel),
+			theme.Pad(d.Tran, wTran),
+			theme.Pad("["+d.Tag()+"]", wTag),
 		}, "  ")
 		if i == m.cursor {
-			row = selectedStyle.Render(row)
+			row = theme.Selected.Render(row)
 		} else if d.State() == disks.Installed {
-			row = noticeStyle.Render(row)
+			row = theme.Notice.Render(row)
 		}
 		rows[i] = row
 	}
-	note := dimStyle.Render("The chosen disk will be erased completely.")
-	return boxStyle.Render(lipgloss.JoinVertical(lipgloss.Left,
+	note := theme.Dim.Render("The chosen disk will be erased completely.")
+	return theme.Box.Render(lipgloss.JoinVertical(lipgloss.Left,
 		append(append([]string{title, ""}, rows...), "", note)...))
 }

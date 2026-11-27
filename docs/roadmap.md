@@ -10,6 +10,7 @@ and 6 are the numbers the design notes already used.
 | --- | --- | --- |
 | 1 | [Image-based OS build](#1-image-based-os-build) | done |
 | 2 | [Installer and first boot](#2-installer-and-first-boot) | done |
+| 2a | [mcos-config admin mode](#2a-mcos-config-admin-mode) | next |
 | 3 | [Pinned packages: the build folder](#3-pinned-packages-the-build-folder) | done (Tumbleweed) |
 | 4 | [A/B update and rollback](#4-ab-update-and-rollback) | done, not tested end to end |
 | 5 | [Lean base OS](#5-lean-base-os) | done |
@@ -38,11 +39,30 @@ padding, ISO 9660 volume size).
   `mcos-tui select-disk` (`tui/`, Go with Bubble Tea): the disks with what is on
   them, and a confirmation that lists the disk's partitions and an installed MCOS
   version. If mcos-tui fails, the installer falls back to the old `dialog` question.
-- Next for `mcos-tui`: the first-boot screens (`console-setup`, `firstboot`, still
-  `dialog`) as further subcommands, then `dialog` can leave the image.
-- The first boot of the installed system (`mcos-firstboot`) asks for keyboard
-  layout, language, timezone, an administrator user, network and NTP server.
-  root is locked; the administrator has passwordless `sudo`.
+- The first boot of the installed system (`mcos-firstboot.service`) is
+  `mcos-config firstboot` (`tui/cmd/mcos-config`, since 0.12.0; it replaced the
+  `dialog` scripts `firstboot`, `console-setup` and `ntp-test`). Its pages
+  (`tui/internal/config`): keyboard layout (applied at once), language (about 60
+  Latin-script locales), timezone, host name, network (the ethernet devices get
+  DHCP profiles when the page opens; each can be changed and applied on its
+  own: on/off, DHCP or static IPv4, DNS, speed/duplex, through nmcli; IPv6 off),
+  NTP server (with an SNTP check) and the administrator user. root is locked;
+  the administrator has passwordless `sudo`. The lists describe their entries:
+  keymaps from xkeyboard-config's `base.lst` and languages in their own names
+  (`/usr/share/mcos/*.tsv`, made by `mkosi.build.chroot`), time zones from
+  tzdata's `zone.tab`.
+- The service runs on the first boot and again until mcos-config has written
+  `/var/lib/mcos/firstboot.done`; a failed setup leaves a root shell on the
+  console. Systems set up before 0.12.0 are left alone.
+
+## 2a. mcos-config admin mode
+
+`sudo mcos-config` on the running system: a menu of the same pages
+(`config.Page`), each loaded with the current settings and applied on its own.
+To do: `Load` from the system (vconsole.conf, locale.conf, /etc/localtime, nmcli
+profiles, timesyncd), a user page for adding users and SSH keys (the
+`system.Admin.SSHKey` support is there, the first boot doesn't ask for it), and then `dialog` (still used by `mcos-update` and the
+installer's fallback) can leave the image.
 
 ## 3. Pinned packages: the build folder
 

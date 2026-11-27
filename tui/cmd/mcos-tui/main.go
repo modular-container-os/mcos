@@ -25,6 +25,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"mcos/tui/internal/disks"
+	"mcos/tui/internal/theme"
 	"mcos/tui/internal/ui"
 )
 
@@ -129,7 +130,7 @@ func selectDisk(args []string, stdout, stderr io.Writer) int {
 	if ver == "dev" && osr["IMAGE_VERSION"] != "" {
 		ver = osr["IMAGE_VERSION"]
 	}
-	m := ui.NewSelectDisk(ui.Header{Title: *title, Version: ver}, osName, list)
+	m := ui.NewSelectDisk(theme.Header{Title: *title, Version: ver}, osName, list)
 	final, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out)).Run()
 	if err != nil {
 		fmt.Fprintf(stderr, "mcos-tui: %v\n", err)

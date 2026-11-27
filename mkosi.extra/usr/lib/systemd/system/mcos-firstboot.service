@@ -1,17 +1,24 @@
 [Unit]
 Description=Modular Container OS first boot: keyboard, language, timezone, administrator user, network, NTP
-ConditionFirstBoot=yes
+# On the first boot, and again on later boots until mcos-config has gone
+# through to the end (it writes firstboot.started when it starts and
+# firstboot.done last): a first boot that failed or was interrupted runs again,
+# instead of leaving a system without an administrator. Systems set up before
+# mcos-config (no marker, not a first boot) are left alone.
+ConditionFirstBoot=|yes
+ConditionPathExists=|/var/lib/mcos/firstboot.started
+ConditionPathExists=!/var/lib/mcos/firstboot.done
 ConditionPathIsReadWrite=/etc
 # Not on the live installer (root=tmpfs)
 ConditionKernelCommandLine=!root=tmpfs
 
-# nmcli/nmtui (and hostnamed, for the hostname in nmtui) need D-Bus and a
-# running NetworkManager; the login prompts wait until setup is done.
+# nmcli (and hostnamed, for the host name) need D-Bus and a running
+# NetworkManager; the login prompts wait until setup is done.
 Wants=NetworkManager.service
 After=NetworkManager.service dbus.service systemd-hostnamed.socket systemd-user-sessions.service
 Before=getty@tty1.service serial-getty@ttyS0.service getty.target
 # Wait for udev (see ExecStartPre): while the graphics driver takes the console
-# over from the EFI framebuffer it is briefly 80x25, and dialogs drawn in that
+# over from the EFI framebuffer it is briefly 80x25, and screens drawn in that
 # window stay clipped.
 After=systemd-udev-trigger.service
 
@@ -20,14 +27,19 @@ Type=oneshot
 RemainAfterExit=yes
 Environment=TERM=linux
 ExecStartPre=-/usr/bin/udevadm settle --timeout=30
-# No systemd status lines ("Starting ...") drawn over the dialogs meanwhile
+# No systemd status lines ("Starting ...") drawn over the screens meanwhile
 ExecStartPre=-/usr/bin/kill -s RTMIN+21 1
-ExecStart=/usr/libexec/mcos/firstboot
+ExecStart=/usr/bin/mcos-config firstboot
+# If mcos-config failed, a root shell on the console (root is locked, and
+# there may be no administrator yet); the next boot runs the setup again.
+ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || { echo; echo "*** First boot setup failed ($$EXIT_STATUS). Root shell; it runs again on the next boot. ***"; exec /bin/bash -l; }'
 ExecStopPost=-/usr/bin/kill -s RTMIN+20 1
 StandardOutput=tty
 StandardInput=tty
 StandardError=tty
 TTYReset=yes
+# The shell above may stay open as long as the admin needs it
+TimeoutStopSec=infinity
 
 [Install]
 WantedBy=multi-user.target

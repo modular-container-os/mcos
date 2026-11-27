@@ -78,7 +78,7 @@ sources/tumbleweed.repo ──► throwaway mkosi build in it, ─────�
 | `lock` | one line per RPM, `name-epoch:version-release.arch sha256 rpms/<file>` |
 | `manifest.json` | the fetch build's mkosi manifest |
 | `keys/` | the packages' signing keys |
-| `gomod/` | the Go modules of `tui/` (mcos-tui), as a Go module download cache (`gomod/cache/download`, about 5 MB); pinned by `tui/go.sum` in git |
+| `gomod/` | the Go modules of `tui/` (mcos-tui, mcos-config), as a Go module download cache (`gomod/cache/download`, about 5 MB); pinned by `tui/go.sum` in git |
 | `SOURCE` | `id=`, `url=`, `fetched=` (date), `builder_image=` (image ID), `builder_os=`, `mkosi=` (commit), `go_modules=` (Go of the builder, sha256 of `tui/go.sum`), `builder_sha256=` |
 | `builder.tar.gz` | `docker save` of `mcos-builder:<id>` (gzip, which `docker load` reads without extra tools) |
 
@@ -142,11 +142,12 @@ and `lock` (an earlier build folder), never an arbitrary non-empty directory.
   initrd sub-image uses the same repository file and mount.
 - **Lock check:** before mkosi runs, every RPM is checked against `lock` (same files,
   same sha256); the build stops on a mismatch. A folder without `gomod/` (made before
-  mcos-tui) needs `./prepare.sh --force`.
+  mcos-tui) needs `./prepare.sh --force`, and so does one whose `go_modules=` sha256
+  doesn't match `tui/go.sum` (Go modules added or updated since).
 - **Go modules:** `--build-sources=.,/mirror/gomod:.gomod` (`build_sources` in
   `docker/mirror.sh`; setting the option replaces mkosi's default, so the project `.`
   is listed too) mounts `gomod/` at `$SRCDIR/.gomod` for `mkosi.build.chroot`. It
-  builds mcos-tui with the `go` package of `BuildPackages=`, `GOPROXY=file://…/.gomod/cache/download`,
+  builds mcos-tui and mcos-config with the `go` package of `BuildPackages=`, `GOPROXY=file://…/.gomod/cache/download`,
   `GOTOOLCHAIN=local` and `-mod=readonly`: every module is checked against `tui/go.sum`,
   nothing comes from the network.
 - **Offline:** the container runs with `docker run --network=none`. Any access to an

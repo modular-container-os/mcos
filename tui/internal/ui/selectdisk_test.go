@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"mcos/tui/internal/disks"
+	"mcos/tui/internal/theme"
 )
 
 func fixture(t *testing.T, name string) Lister {
@@ -56,7 +57,7 @@ func isQuit(cmd tea.Cmd) bool {
 }
 
 func newModel(t *testing.T, name string) *SelectDisk {
-	m := NewSelectDisk(Header{Title: "Modular Container OS installer", Version: "0.11.2"}, "Modular Container OS", fixture(t, name))
+	m := NewSelectDisk(theme.Header{Title: "Modular Container OS installer", Version: "0.11.2"}, "Modular Container OS", fixture(t, name))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 25})
 	return m
 }
@@ -125,7 +126,7 @@ func TestRebootPrompt(t *testing.T) {
 }
 
 func TestNoDisks(t *testing.T) {
-	m := NewSelectDisk(Header{Title: "t"}, "Modular Container OS", func() ([]disks.Disk, error) { return nil, nil })
+	m := NewSelectDisk(theme.Header{Title: "t"}, "Modular Container OS", func() ([]disks.Disk, error) { return nil, nil })
 	if cmd := press(m, "enter"); cmd != nil || m.view != listView {
 		t.Fatal("Enter without disks must do nothing")
 	}
@@ -195,7 +196,7 @@ func TestHeaderVersion(t *testing.T) {
 		t.Errorf("top bar is %d cells wide, want 80", w)
 	}
 	// Too narrow for both: the title stays, the version goes
-	narrow := Header{Title: "Modular Container OS installer", Version: "0.11.2"}.render(40)
+	narrow := theme.Header{Title: "Modular Container OS installer", Version: "0.11.2"}.Render(40)
 	if strings.Contains(narrow, "Version") || !strings.Contains(narrow, "Modular Container OS installer") {
 		t.Errorf("narrow bar: %q", narrow)
 	}

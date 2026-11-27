@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"mcos/tui/internal/disks"
+	"mcos/tui/internal/theme"
 )
 
 // confirmFixedLines are the lines of the confirmation besides the partition
@@ -28,8 +29,8 @@ func (m *SelectDisk) confirmBox() string {
 	}
 
 	lines := []string{
-		dangerStyle.Render(fmt.Sprintf("ALL DATA on %s will be erased.", d.Path)),
-		truncate(strings.Join(identity, ", "), width),
+		theme.Danger.Render(fmt.Sprintf("ALL DATA on %s will be erased.", d.Path)),
+		theme.Truncate(strings.Join(identity, ", "), width),
 		"",
 	}
 
@@ -39,22 +40,22 @@ func (m *SelectDisk) confirmBox() string {
 		if d.MCOSVersion != "" {
 			what = fmt.Sprintf("%s %s is installed on this disk.", m.osName, d.MCOSVersion)
 		}
-		lines = append(lines, noticeStyle.Render(truncate(what, width)), "It will be replaced; its data and settings are lost.")
+		lines = append(lines, theme.Notice.Render(theme.Truncate(what, width)), "It will be replaced; its data and settings are lost.")
 	case disks.HasData:
-		lines = append(lines, noticeStyle.Render("This disk is not empty."))
+		lines = append(lines, theme.Notice.Render("This disk is not empty."))
 	default:
 		lines = append(lines, "The disk is empty.")
 	}
 	height := m.height
 	if height <= 0 {
-		height = defaultHeight
+		height = theme.DefaultHeight
 	}
 	lines = append(lines, contentLines(d, width, max(height-confirmFixedLines, 3))...)
 
-	lines = append(lines, "", titleStyle.Render(fmt.Sprintf("Install %s on this disk?", m.osName)), "")
+	lines = append(lines, "", theme.Title.Render(fmt.Sprintf("Install %s on this disk?", m.osName)), "")
 	text := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	row := lipgloss.PlaceHorizontal(lipgloss.Width(text), lipgloss.Center, buttons([]string{"Yes", "No"}, m.focus))
-	return warnBoxStyle.Render(lipgloss.JoinVertical(lipgloss.Left, text, row))
+	row := lipgloss.PlaceHorizontal(lipgloss.Width(text), lipgloss.Center, theme.Buttons([]string{"Yes", "No"}, m.focus))
+	return theme.WarnBox.Render(lipgloss.JoinVertical(lipgloss.Left, text, row))
 }
 
 // contentLines lists the partitions (or the whole-disk file system) of d, in
@@ -66,10 +67,10 @@ func contentLines(d disks.Disk, width, maxLines int) []string {
 			if d.Label != "" {
 				s += " " + d.Label
 			}
-			return []string{dimStyle.Render(truncate(s, width))}
+			return []string{theme.Dim.Render(theme.Truncate(s, width))}
 		}
 		if d.PTType != "" {
-			return []string{dimStyle.Render("  empty " + d.PTType + " partition table")}
+			return []string{theme.Dim.Render("  empty " + d.PTType + " partition table")}
 		}
 		return nil
 	}
@@ -83,7 +84,7 @@ func contentLines(d disks.Disk, width, maxLines int) []string {
 	var out []string
 	for i, p := range d.Partitions {
 		if i == maxLines-1 && len(d.Partitions) > maxLines {
-			out = append(out, dimStyle.Render(fmt.Sprintf("  ... and %d more", len(d.Partitions)-i)))
+			out = append(out, theme.Dim.Render(fmt.Sprintf("  ... and %d more", len(d.Partitions)-i)))
 			break
 		}
 		var names []string
@@ -92,8 +93,8 @@ func contentLines(d disks.Disk, width, maxLines int) []string {
 				names = append(names, n)
 			}
 		}
-		s := "  " + strings.Join([]string{pad(p.Path, wPath), pad(disks.HumanSize(p.Size), wSize), pad(p.FSType, wFS), strings.Join(names, ", ")}, "  ")
-		out = append(out, dimStyle.Render(truncate(strings.TrimRight(s, " "), width)))
+		s := "  " + strings.Join([]string{theme.Pad(p.Path, wPath), theme.Pad(disks.HumanSize(p.Size), wSize), theme.Pad(p.FSType, wFS), strings.Join(names, ", ")}, "  ")
+		out = append(out, theme.Dim.Render(theme.Truncate(strings.TrimRight(s, " "), width)))
 	}
 	return out
 }

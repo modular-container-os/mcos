@@ -6,30 +6,74 @@
 #   (which get just the UKI via bootctl link) never show an installer entry.
 # - EFI/tools/hdboot.efi: "Boot from hard disk".
 # It also compiles the first-boot setup's languages (glibc-locale-base only ships
-# en_US) into /usr/lib/locale, and builds the installer's text UI (tui/) into
-# /usr/libexec/mcos/mcos-tui.
+# en_US) into /usr/lib/locale, writes the descriptions of languages and keymaps
+# to /usr/share/mcos/, and builds the text UIs (tui/): the installer's
+# /usr/libexec/mcos/mcos-tui and /usr/bin/mcos-config.
 set -e
 
-# mcos-tui, offline: its Go modules come from the build folder's gomod/ (mounted
-# at $SRCDIR/.gomod, see build_sources in docker/mirror.sh), checked against
+# mcos-tui (installer) and mcos-config (first boot, configuration), offline:
+# their Go modules come from the build folder's gomod/ (mounted at
+# $SRCDIR/.gomod, see build_sources in docker/mirror.sh), checked against
 # tui/go.sum.
 gotmp=$(mktemp -d)
 (
     cd "$SRCDIR/tui"
-    GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-mod=readonly GOSUMDB=off \
+    export GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-mod=readonly GOSUMDB=off \
         GOPROXY="file://$SRCDIR/.gomod/cache/download" \
-        GOMODCACHE="$gotmp/mod" GOCACHE="$gotmp/cache" HOME="$gotmp" \
-        go build -trimpath -ldflags "-s -w -X main.version=$IMAGE_VERSION" \
-        -o "$DESTDIR/usr/libexec/mcos/mcos-tui" ./cmd/mcos-tui
+        GOMODCACHE="$gotmp/mod" GOCACHE="$gotmp/cache" HOME="$gotmp"
+    ldflags="-s -w -X main.version=$IMAGE_VERSION"
+    go build -trimpath -ldflags "$ldflags" -o "$DESTDIR/usr/libexec/mcos/mcos-tui" ./cmd/mcos-tui
+    go build -trimpath -ldflags "$ldflags" -o "$DESTDIR/usr/bin/mcos-config" ./cmd/mcos-config
 )
 chmod -R u+w "$gotmp"
 rm -rf "$gotmp"
 
-# Keep in sync with the language menu in mkosi.extra/usr/libexec/mcos/console-setup
-mkdir -p "$DESTDIR/usr/lib/locale"
-for l in en_GB de_DE de_CH fr_FR es_ES it_IT nl_NL pt_PT pl_PL cs_CZ sv_SE da_DK nb_NO; do
+# The languages mcos-config offers (curatedLocales in
+# tui/internal/config/lists.go must be among them): Latin script only, the
+# Linux console's font has no other. en_US comes with glibc-locale-base.
+locales="en_GB en_AU en_CA en_IE en_IN en_NZ en_ZA
+    de_DE de_AT de_CH de_BE de_LU fr_FR fr_BE fr_CA fr_CH fr_LU
+    es_ES es_MX es_AR es_CL es_CO pt_PT pt_BR it_IT it_CH nl_NL nl_BE
+    ca_ES eu_ES gl_ES da_DK sv_SE sv_FI nb_NO nn_NO fi_FI is_IS
+    pl_PL cs_CZ sk_SK sl_SI hr_HR hu_HU ro_RO et_EE lv_LV lt_LT
+    ga_IE cy_GB mt_MT sq_AL tr_TR id_ID ms_MY vi_VN"
+mkdir -p "$DESTDIR/usr/lib/locale" "$DESTDIR/usr/share/mcos"
+for l in $locales; do
     localedef --no-archive --prefix="$DESTDIR" -i "$l" -f UTF-8 "$l.UTF-8"
 done
+
+# Names of the languages for mcos-config (system.LocaleNames), from the
+# locale sources: in the language itself (LC_ADDRESS lang_name, country_name),
+# else in English (LC_IDENTIFICATION), which is also searched, e.g.
+# "de_CH.UTF-8  Deutsch (Schweiz)  Swiss High German Switzerland"
+for l in en_US $locales; do
+    awk -F'"' -v l="$l" '
+        /^language[ \t]/ { lang = $2 } /^territory[ \t]/ { terr = $2 }
+        /^lang_name[ \t]/ { ln = $2 } /^country_name[ \t]/ { cn = $2 }
+        END {
+            label = (ln != "" && cn != "") ? ln " (" cn ")" : lang " (" terr ")"
+            printf "%s.UTF-8\t%s\t%s %s\n", l, label, lang, terr
+        }' "/usr/share/i18n/locales/$l"
+done > "$DESTDIR/usr/share/mcos/locales.tsv"
+
+# Descriptions of the keymaps made from XKB layouts, for mcos-config
+# (system.KeymapNames): from xkeyboard-config's list (a build package), e.g.
+# "de-nodeadkeys  German (no dead keys)"
+ls /usr/share/kbd/keymaps/xkb | awk '
+    FNR == NR {
+        if ($0 ~ /^! /) { section = $2; next }
+        if ($1 == "") next
+        name = $1; desc = $0; sub(/^[ \t]*[^ \t]+[ \t]+/, "", desc)
+        if (section == "layout") d[name] = desc
+        else if (section == "variant") {
+            layout = desc; sub(/:.*/, "", layout); sub(/^[^:]*:[ \t]*/, "", desc)
+            d[layout "-" name] = desc
+        }
+        next
+    }
+    { n = $0; sub(/\.map\.gz$/, "", n); if (n in d) print n "\t" d[n] }
+' /usr/share/X11/xkb/rules/base.lst - > "$DESTDIR/usr/share/mcos/keymaps.tsv"
+[ -s "$DESTDIR/usr/share/mcos/keymaps.tsv" ] && [ -s "$DESTDIR/usr/share/mcos/locales.tsv" ]
 
 out="$DESTDIR/efi/EFI"
 mkdir -p "$out/MCOS/${IMAGE_ID}_${IMAGE_VERSION}.efi.extra.d" "$out/tools"
