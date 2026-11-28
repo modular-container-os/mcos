@@ -197,7 +197,11 @@ func (w *Wizard) summary(width int) string {
 		wl = max(wl, lipgloss.Width(l.Label))
 	}
 	for _, l := range lines {
-		out = append(out, theme.Truncate(theme.Pad(l.Label+":", wl+1)+"  "+l.Value, width))
+		label := "" // a further line of the label above
+		if l.Label != "" {
+			label = l.Label + ":"
+		}
+		out = append(out, theme.Truncate(theme.Pad(label, wl+1)+"  "+l.Value, width))
 	}
 	if w.err != nil {
 		out = append(out, "", errorLine(w.err, width))

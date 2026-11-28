@@ -122,6 +122,24 @@ func TestChecks(t *testing.T) {
 		{Iface{Enabled: true, Address: "192.168.1.10/24", Gateway: "10.0.0.1"}, false},
 		{Iface{Enabled: true, DHCP: true, DNS: "fe80::1"}, false},
 		{Iface{Enabled: false, Address: "junk"}, true},
+		// IPv6
+		{Iface{Enabled: true, DHCP: true, IPv6: "off", Address6: "junk", DNS6: "junk"}, true},
+		{Iface{Enabled: true, DHCP: true, IPv6: "auto", DNS6: "2001:db8::53, fd00::53"}, true},
+		{Iface{Enabled: true, DHCP: true, IPv6: "dhcp"}, true},
+		{Iface{Enabled: true, DHCP: true, IPv6: "auto", DNS6: "9.9.9.9"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "auto", DNS6: "::ffff:9.9.9.9"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "static"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10/64", Gateway6: "fe80::1", DNS6: "2001:db8::53"}, true},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10/64", Gateway6: "2001:db8::1"}, true},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10/64"}, true},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "192.168.1.10/24"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "fe80::10/64"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "ff02::1/64"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "::1/128"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10/64", Gateway6: "2001:db8:1::1"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10/64", Gateway6: "fe80::1%eth0"}, false},
+		{Iface{Enabled: true, DHCP: true, IPv6: "manual", Address6: "2001:db8::10/64", Gateway6: "10.0.0.1"}, false},
 	} {
 		if got := CheckIface(c.i) == nil; got != c.ok {
 			t.Errorf("CheckIface(%+v) ok=%v, want %v", c.i, got, c.ok)
@@ -170,7 +188,7 @@ func TestEthernetDevices(t *testing.T) {
 	}
 }
 
-const eth0Static = "nmcli connection add type ethernet con-name eth0 ifname eth0 connection.autoconnect yes ipv6.method disabled ipv4.method manual ipv4.addresses 192.168.1.10/24 ipv4.gateway 192.168.1.1 ipv4.dns 1.1.1.1,9.9.9.9 802-3-ethernet.auto-negotiate no 802-3-ethernet.speed 1000 802-3-ethernet.duplex full"
+const eth0Static = "nmcli connection add type ethernet con-name eth0 ifname eth0 connection.autoconnect yes ipv4.method manual ipv4.addresses 192.168.1.10/24 ipv4.gateway 192.168.1.1 ipv4.dns 1.1.1.1,9.9.9.9 ipv6.method disabled 802-3-ethernet.auto-negotiate no 802-3-ethernet.speed 1000 802-3-ethernet.duplex full"
 
 func TestResetEthernet(t *testing.T) {
 	f := netFake()
@@ -194,7 +212,7 @@ func TestResetEthernet(t *testing.T) {
 	want(t, got[2:], []string{
 		eth0Static,
 		"nmcli --wait 20 connection up eth0",
-		"nmcli connection add type ethernet con-name eth1 ifname eth1 connection.autoconnect yes ipv6.method disabled ipv4.method auto 802-3-ethernet.auto-negotiate yes 802-3-ethernet.speed 0",
+		"nmcli connection add type ethernet con-name eth1 ifname eth1 connection.autoconnect yes ipv4.method auto ipv6.method disabled 802-3-ethernet.auto-negotiate yes 802-3-ethernet.speed 0",
 		"nmcli --wait 20 connection up eth1",
 		"nmcli connection add type ethernet con-name eth2 ifname eth2 connection.autoconnect no ipv4.method disabled ipv6.method disabled 802-3-ethernet.auto-negotiate yes 802-3-ethernet.speed 0",
 	})
@@ -218,19 +236,96 @@ func TestApplyIface(t *testing.T) {
 	})
 }
 
+func TestProfileIPv6(t *testing.T) {
+	base := DefaultIface("eth0")
+	for _, c := range []struct {
+		i    Iface
+		want string
+	}{
+		{Iface{IPv6: ""}, "ipv4.method auto ipv6.method disabled 802-3"},
+		{Iface{IPv6: "off", DNS6: "2001:db8::53"}, "ipv4.method auto ipv6.method disabled 802-3"},
+		{Iface{IPv6: "auto"}, "ipv4.method auto ipv6.method auto 802-3"},
+		{Iface{IPv6: "dhcp", DNS6: "2001:db8::53 fd00::53"}, "ipv4.method auto ipv6.method dhcp ipv6.dns 2001:db8::53,fd00::53 802-3"},
+		{Iface{IPv6: "manual", Address6: "2001:db8::10/64", Gateway6: "fe80::1", DNS6: "2001:db8::53"}, "ipv4.method auto ipv6.method manual ipv6.addresses 2001:db8::10/64 ipv6.gateway fe80::1 ipv6.dns 2001:db8::53 802-3"},
+		{Iface{IPv6: "manual", Address6: "2001:db8::10/64"}, "ipv6.method manual ipv6.addresses 2001:db8::10/64 802-3"},
+	} {
+		i := base
+		i.IPv6, i.Address6, i.Gateway6, i.DNS6 = c.i.IPv6, c.i.Address6, c.i.Gateway6, c.i.DNS6
+		f := netFake()
+		if err := ApplyIface(f, i); err != nil {
+			t.Fatalf("%+v: %v", i, err)
+		}
+		if log := strings.Join(f.Changes(), "\n"); !strings.Contains(log, c.want) {
+			t.Errorf("%+v:\n%s\nwant %q", c.i, log, c.want)
+		}
+	}
+	// A disabled device has IPv6 disabled, whatever its method
+	if got := strings.Join(profileArgs(Iface{IPv6: "auto"}), " "); got != "connection.autoconnect no ipv4.method disabled ipv6.method disabled 802-3-ethernet.auto-negotiate yes 802-3-ethernet.speed 0" {
+		t.Errorf("disabled: %s", got)
+	}
+}
+
 func TestDeviceStatus(t *testing.T) {
 	PingPause, PollPause = time.Millisecond, time.Millisecond
-	s := DeviceStatus(netFake(), "eth0", 0)
+	s := DeviceStatus(netFake(), "eth0", 0, false)
 	if !reflect.DeepEqual(s, DevStatus{State: "connected", Addresses: []string{"192.168.1.10/24", "10.1.1.1/8"}, Gateway: "192.168.1.1", GatewayOK: true}) {
 		t.Errorf("%+v", s)
 	}
-	if s := DeviceStatus(netFake(), "eth1", 0); s.State != "unavailable" || s.Gateway != "" || len(s.Addresses) != 0 {
+	if s := DeviceStatus(netFake(), "eth1", 0, false); s.State != "unavailable" || s.Gateway != "" || len(s.Addresses) != 0 {
 		t.Errorf("eth1: %+v", s)
 	}
 	f := netFake()
 	delete(f.Outputs, "ping -c 1 -W 2 -I eth0 192.168.1.1")
-	if s := DeviceStatus(f, "eth0", 0); s.GatewayOK {
+	if s := DeviceStatus(f, "eth0", 0, false); s.GatewayOK {
 		t.Error("gateway OK without an answer")
+	}
+	for _, c := range f.Changes() {
+		t.Errorf("status read changed something: %s", c)
+	}
+}
+
+// recorder logs the queries of a Fake.
+type recorder struct {
+	*Fake
+	queries []string
+}
+
+func (r *recorder) Query(name string, args ...string) (string, error) {
+	r.queries = append(r.queries, CommandLine(name, args...))
+	return r.Fake.Query(name, args...)
+}
+
+func TestDeviceStatusIPv6(t *testing.T) {
+	PingPause = time.Millisecond
+	f := netFake()
+	f.Outputs["ip -6 -o addr show dev eth0"] = "" +
+		"2: eth0    inet6 2001:db8::5054:ff:fe12:3456/64 scope global dynamic mngtmpaddr noprefixroute \\       valid_lft 86393sec preferred_lft 14393sec\n" +
+		"2: eth0    inet6 2001:db8::1234:5678:9abc:def0/64 scope global temporary dynamic \\       valid_lft 86393sec preferred_lft 14393sec\n" +
+		"2: eth0    inet6 2001:db8::99/64 scope global tentative \\       valid_lft forever preferred_lft forever\n" +
+		"2: eth0    inet6 fec0::5054:ff:fe12:3456/64 scope site dynamic mngtmpaddr \\       valid_lft 86393sec preferred_lft 14393sec\n" +
+		"2: eth0    inet6 fe80::5054:ff:fe12:3456/64 scope link noprefixroute \\       valid_lft forever preferred_lft forever\n"
+	f.Outputs["ip -6 route show default dev eth0"] = "default via fe80::2 proto ra metric 100 expires 1798sec pref medium\n"
+	f.Outputs["ping -c 1 -W 2 -I eth0 fe80::2"] = "1 received\n"
+	s := DeviceStatus(f, "eth0", 0, true)
+	if !reflect.DeepEqual(s.Addresses6, []string{"2001:db8::5054:ff:fe12:3456/64", "fec0::5054:ff:fe12:3456/64"}) || s.Gateway6 != "fe80::2" || !s.Gateway6OK {
+		t.Errorf("%+v", s)
+	}
+	if len(s.Addresses) != 2 || !s.GatewayOK {
+		t.Errorf("IPv4 lost: %+v", s)
+	}
+	delete(f.Outputs, "ping -c 1 -W 2 -I eth0 fe80::2")
+	if s := DeviceStatus(f, "eth0", 0, true); s.Gateway6OK || s.Gateway6 != "fe80::2" {
+		t.Errorf("IPv6 gateway without an answer: %+v", s)
+	}
+	// IPv6 off: no IPv6 queries
+	r := &recorder{Fake: f}
+	if s := DeviceStatus(r, "eth0", 0, false); len(s.Addresses6) != 0 || s.Gateway6 != "" {
+		t.Errorf("IPv6 read with IPv6 off: %+v", s)
+	}
+	for _, q := range r.queries {
+		if strings.Contains(q, "-6") {
+			t.Errorf("IPv6 query with IPv6 off: %s", q)
+		}
 	}
 }
 
@@ -260,24 +355,24 @@ func (l *leaseHost) Query(name string, args ...string) (string, error) {
 func TestDeviceStatusWaitsForLease(t *testing.T) {
 	PollPause = time.Millisecond
 	l := &leaseHost{Fake: netFake()}
-	s := DeviceStatus(l, "eth1", time.Second)
+	s := DeviceStatus(l, "eth1", time.Second, false)
 	if l.looks != 3 || len(s.Addresses) != 1 || s.Addresses[0] != "172.16.0.5/16" {
 		t.Errorf("looks %d, status %+v", l.looks, s)
 	}
 	// No wait: one look
 	l = &leaseHost{Fake: netFake()}
-	if s := DeviceStatus(l, "eth1", 0); l.looks != 1 || len(s.Addresses) != 0 {
+	if s := DeviceStatus(l, "eth1", 0, false); l.looks != 1 || len(s.Addresses) != 0 {
 		t.Errorf("looks %d, status %+v", l.looks, s)
 	}
 	// No cable: waits only CarrierWait (the link may come back after an apply)
 	CarrierWait = 50 * time.Millisecond
 	start := time.Now()
-	if s := DeviceStatus(netFake(), "eth1", 10*time.Second); s.State != "unavailable" || time.Since(start) > time.Second {
+	if s := DeviceStatus(netFake(), "eth1", 10*time.Second, false); s.State != "unavailable" || time.Since(start) > time.Second {
 		t.Errorf("waited %v for a device without cable: %+v", time.Since(start), s)
 	}
 	// Without a wait (refresh), not at all
 	start = time.Now()
-	if DeviceStatus(netFake(), "eth1", 0); time.Since(start) > 20*time.Millisecond {
+	if DeviceStatus(netFake(), "eth1", 0, false); time.Since(start) > 20*time.Millisecond {
 		t.Errorf("waited %v without a wait", time.Since(start))
 	}
 }
@@ -331,7 +426,7 @@ func TestApplyRetriesAfterLinkDrop(t *testing.T) {
 	if l.ups != 2 || l.looks != 3 {
 		t.Fatalf("ups %d, looks %d; want a second up once the link is back", l.ups, l.looks)
 	}
-	if s := DeviceStatus(l, "eth0", time.Second); s.State != "connected" || len(s.Addresses) == 0 {
+	if s := DeviceStatus(l, "eth0", time.Second, false); s.State != "connected" || len(s.Addresses) == 0 {
 		t.Errorf("status %+v", s)
 	}
 	// Without a cable: one more try is pointless, give up after CarrierWait

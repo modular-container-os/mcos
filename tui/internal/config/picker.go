@@ -110,18 +110,38 @@ func listRows(height int) int {
 	return min(max(height-5, 3), maxRows)
 }
 
+// scrollOffset is the first of n entries to show in rows lines, so that the
+// cursor is visible and the window moves as little as possible.
+func scrollOffset(cursor, offset, rows, n int) int {
+	if cursor < offset {
+		offset = cursor
+	}
+	if cursor >= offset+rows {
+		offset = cursor - rows + 1
+	}
+	return max(min(offset, n-rows), 0)
+}
+
+// itemRow renders an entry: the value in a column of wValue cells, the label
+// next to it, padded to width; the cursor's row in reverse video with a ">".
+func itemRow(it Item, wValue, width int, current bool) string {
+	row := theme.Pad(theme.Truncate(it.Value, wValue), wValue)
+	if it.Label != "" && it.Label != it.Value {
+		row += "  " + it.Label
+	}
+	row = theme.Pad(theme.Truncate(row, width-2), width-2)
+	if current {
+		return theme.Selected.Render("> " + row)
+	}
+	return "  " + row
+}
+
 // view renders the search line, exactly rows entries (empty lines below the
 // last one, so the box keeps its size while searching), a blank line and the
 // count line.
 func (p *picker) view(width, rows int) string {
 	v := p.visible()
-	if p.cursor < p.offset {
-		p.offset = p.cursor
-	}
-	if p.cursor >= p.offset+rows {
-		p.offset = p.cursor - rows + 1
-	}
-	p.offset = max(min(p.offset, len(v)-rows), 0)
+	p.offset = scrollOffset(p.cursor, p.offset, rows, len(v))
 	p.search.SetWidth(max(width-12, 10))
 	out := []string{"Search: " + p.search.View(), ""}
 
@@ -135,18 +155,7 @@ func (p *picker) view(width, rows int) string {
 			out = append(out, "")
 			continue
 		}
-		it := v[i]
-		row := theme.Pad(theme.Truncate(it.Value, wValue), wValue)
-		if it.Label != "" && it.Label != it.Value {
-			row += "  " + it.Label
-		}
-		row = theme.Pad(theme.Truncate(row, width-2), width-2)
-		if i == p.cursor {
-			row = theme.Selected.Render("> " + row)
-		} else {
-			row = "  " + row
-		}
-		out = append(out, row)
+		out = append(out, itemRow(v[i], wValue, width, i == p.cursor))
 	}
 
 	searching := strings.TrimSpace(p.search.Value()) != ""

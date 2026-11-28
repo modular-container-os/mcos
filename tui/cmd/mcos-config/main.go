@@ -146,7 +146,12 @@ var sampleNetwork = map[string]string{
 	"ip -4 route show default dev eth0":           "default via 10.0.2.2 proto dhcp src 10.0.2.15 metric 100\n",
 	"ip -4 -o addr show dev eth1 scope global":    "",
 	"ip -4 route show default dev eth1":           "",
+	"ip -6 -o addr show dev eth0":                 "2: eth0    inet6 fec0::5054:ff:fe12:3456/64 scope site dynamic mngtmpaddr \\       valid_lft 86393sec preferred_lft 14393sec\n2: eth0    inet6 fe80::5054:ff:fe12:3456/64 scope link \\       valid_lft forever preferred_lft forever\n",
+	"ip -6 route show default dev eth0":           "default via fe80::2 proto ra metric 100 expires 1798sec pref medium\n",
+	"ip -6 -o addr show dev eth1":                 "",
+	"ip -6 route show default dev eth1":           "",
 	"ping -c 1 -W 2 -I eth0 10.0.2.2":             "1 received\n",
+	"ping -c 1 -W 2 -I eth0 fe80::2":              "1 received\n",
 }
 
 // openTerminal opens /dev/tty, or stdin and stderr if there is no

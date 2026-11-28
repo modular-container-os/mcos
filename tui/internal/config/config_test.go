@@ -33,6 +33,9 @@ func fakeHost() *system.Fake {
 			"ip -4 -o addr show dev eth0 scope global":    "2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic noprefixroute eth0\n",
 			"ip -4 route show default dev eth0":           "default via 10.0.2.2 proto dhcp src 10.0.2.15 metric 100\n",
 			"ping -c 1 -W 2 -I eth0 10.0.2.2":             "ok\n",
+			"ip -6 -o addr show dev eth0":                 "2: eth0    inet6 fec0::5054:ff:fe12:3456/64 scope site dynamic mngtmpaddr \\       valid_lft 86393sec preferred_lft 14393sec\n2: eth0    inet6 fe80::5054:ff:fe12:3456/64 scope link \\       valid_lft forever preferred_lft forever\n",
+			"ip -6 route show default dev eth0":           "default via fe80::2 proto ra metric 100 expires 1798sec pref medium\n",
+			"ping -c 1 -W 2 -I eth0 fe80::2":              "ok\n",
 		},
 		Files: map[string]string{
 			system.KeymapNamesFile: "de\tGerman\nde-nodeadkeys\tGerman (no dead keys)\ndvorak\tEnglish (Dvorak)\n",
@@ -46,6 +49,7 @@ func fakeHost() *system.Fake {
 var keyCodes = map[string]rune{
 	"enter": tea.KeyEnter, "esc": tea.KeyEscape, "tab": tea.KeyTab, "space": tea.KeySpace, "backspace": tea.KeyBackspace,
 	"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
+	"home": tea.KeyHome, "end": tea.KeyEnd, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown,
 }
 
 // press sends keys to the wizard and runs the commands they return (the
@@ -165,7 +169,9 @@ func TestFirstbootHappyPath(t *testing.T) {
 		t.Fatalf("not on the network page: %d\n%s", w.cur, view(w))
 	}
 	// The defaults (DHCP) are applied on entering, then shown with what the device got
-	if v := view(w); !strings.Contains(v, "eth0 (connected)  dhcp 10.0.2.15/24 via 10.0.2.2 (ok)") {
+	// Two rows per device: IPv4 and IPv6 (off by default); no hint line
+	if v := plain(w); !strings.Contains(v, "eth0 (connected)  IPv4 dhcp 10.0.2.15/24 via 10.0.2.2 (ok)") ||
+		!regexp.MustCompile(`\n *│ *  {16}  IPv6 off`).MatchString(v) || strings.Contains(v, "Enter on a device") {
 		t.Fatalf("network overview:\n%s", v)
 	}
 	press(t, w, "down", "enter")  // Continue
@@ -187,7 +193,7 @@ func TestFirstbootHappyPath(t *testing.T) {
 		t.Fatalf("not on the summary: page %d\n%s", w.cur, view(w))
 	}
 	sum := view(w)
-	for _, s := range []string{"Keyboard:", "de", "fi_FI.UTF-8", "Australia/Brisbane", "Hostname:", "mcos", "eth0:", "dhcp 10.0.2.15/24 via 10.0.2.2 (ok)", "0.pool.ntp.org", "admin (use sudo"} {
+	for _, s := range []string{"Keyboard:", "de", "fi_FI.UTF-8", "Australia/Brisbane", "Hostname:", "mcos", "eth0:", "IPv4 dhcp 10.0.2.15/24 via 10.0.2.2 (ok)", "IPv6 off", "0.pool.ntp.org", "admin (use sudo"} {
 		if !strings.Contains(sum, s) {
 			t.Errorf("summary lacks %q:\n%s", s, sum)
 		}
@@ -328,6 +334,9 @@ func TestBackAndSearch(t *testing.T) {
 	}
 }
 
+// netPage is the network page of a wizard.
+func netPage(w *Wizard) *networkPage { return w.pages[pNetwork].(*networkPage) }
+
 func TestNetworkStaticForm(t *testing.T) {
 	h := fakeHost()
 	delete(h.Outputs, "ping -c 1 -W 2 -I eth0 10.0.2.2")
@@ -336,29 +345,265 @@ func TestNetworkStaticForm(t *testing.T) {
 	if v := view(w); !strings.Contains(v, "(no answer)") {
 		t.Fatalf("gateway without an answer:\n%s", v)
 	}
+	p := netPage(w)
 	press(t, w, "enter")         // edit eth0
 	press(t, w, "down", "right") // IPv4: static
 	press(t, w, "down")
 	typeText(t, w, "10.0.2.99")
-	press(t, w, "down", "down", "down", "down", "enter") // gateway, DNS, speed, Apply
-	if !strings.Contains(view(w), "address/prefix") {
-		t.Fatalf("address without prefix accepted:\n%s", view(w))
+	press(t, w, "down") // Mask: /24 by default
+	if v := plain(w); !strings.Contains(v, "> Mask         [/24  255.255.255.0 ▼]") || !strings.Contains(v, "Enter list") {
+		t.Fatalf("mask field:\n%s", v)
 	}
-	press(t, w, "up", "up", "up", "up")
-	typeText(t, w, "/24")
+	// Enter opens the list over the form, the current mask selected
+	press(t, w, "enter")
+	v := plain(w)
+	if p.sel == nil || !strings.Contains(v, "> /24  255.255.255.0") || !strings.Contains(v, "/23  255.255.254.0") || !strings.Contains(v, "Esc close") {
+		t.Fatalf("mask list:\n%s", v)
+	}
+	press(t, w, "up", "up", "enter")
+	if v := plain(w); p.sel != nil || !strings.Contains(v, "[/22  255.255.252.0 ▼]") {
+		t.Fatalf("after choosing /22:\n%s", v)
+	}
+	// Esc closes the list without a change, and stays in the form
+	press(t, w, "enter", "down", "esc")
+	if v := plain(w); p.sel != nil || p.mode != netForm || !strings.Contains(v, "[/22  255.255.252.0 ▼]") {
+		t.Fatalf("after Esc in the list (mode %d):\n%s", p.mode, v)
+	}
+	// ←/→ step through the masks without the list
+	press(t, w, "right", "right", "left")
+	if p.mask4 != 23 {
+		t.Fatalf("mask /%d after ←/→, want /23", p.mask4)
+	}
+	// A prefix typed into the address goes to the mask, if the list has it
+	press(t, w, "up")
+	typeText(t, w, "/4")
+	press(t, w, "down")
+	if v := plain(w); !strings.Contains(v, "prefix /4: choose one under Mask") {
+		t.Fatalf("prefix not offered:\n%s", v)
+	}
+	press(t, w, "up", "backspace", "backspace")
+	typeText(t, w, "/25")
+	press(t, w, "down")
+	if v := plain(w); p.mask4 != 25 || p.fInputs[nfAddress].Value() != "10.0.2.99" || !strings.Contains(v, "[/25  255.255.255.128 ▼]") {
+		t.Fatalf("pasted prefix (mask /%d, address %q):\n%s", p.mask4, p.fInputs[nfAddress].Value(), v)
+	}
 	press(t, w, "down")
 	typeText(t, w, "10.0.2.2")
-	press(t, w, "down", "down", "right", "down", "enter") // DNS, speed 100, Apply
-	v := view(w)
-	if w.pages[pNetwork].(*networkPage).mode != netOverview || !strings.Contains(v, "static 10.0.2.99/24 via 10.0.2.2") || !strings.Contains(v, "(no answer)") {
+	press(t, w, "down", "down", "down", "right", "down", "enter") // DNS, IPv6, speed 100, Apply
+	// On 80 columns the gateway gives way to the speed; the summary has all
+	v = plain(w)
+	if p.mode != netOverview || !strings.Contains(v, "IPv4 static 10.0.2.99/25, 100 Mbit") || !strings.Contains(v, "(no answer)") {
 		t.Fatalf("overview after Apply:\n%s", v)
 	}
+	if sum := p.Summary(); sum[0].Value != "IPv4 static 10.0.2.99/25 via 10.0.2.2, 100 Mbit full duplex (no answer)" || sum[1] != (Line{"", "IPv6 off"}) {
+		t.Errorf("summary %q", sum)
+	}
 	log := strings.Join(h.Changes(), "\n")
-	if !strings.Contains(log, "ipv4.method manual ipv4.addresses 10.0.2.99/24 ipv4.gateway 10.0.2.2 802-3-ethernet.auto-negotiate no 802-3-ethernet.speed 100") {
+	if !strings.Contains(log, "ipv4.method manual ipv4.addresses 10.0.2.99/25 ipv4.gateway 10.0.2.2 ipv6.method disabled 802-3-ethernet.auto-negotiate no 802-3-ethernet.speed 100") {
 		t.Errorf("changes: %v", h.Changes())
 	}
 	if w.cur != pNetwork {
 		t.Error("Apply of a device must stay on the network page")
+	}
+	// The form opens again with the address and mask split
+	press(t, w, "enter")
+	if p.fInputs[nfAddress].Value() != "10.0.2.99" || p.mask4 != 25 {
+		t.Errorf("form again: address %q, mask /%d", p.fInputs[nfAddress].Value(), p.mask4)
+	}
+}
+
+func TestNetworkIPv6Manual(t *testing.T) {
+	h := fakeHost()
+	w := newWizard(h)
+	show(w, pNetwork)
+	p := netPage(w)
+	press(t, w, "enter")                        // edit eth0
+	press(t, w, "down", "down", "down", "left") // IPv6: off, back round to manual
+	v := plain(w)
+	for _, s := range []string{"> IPv6         < manual >", "IPv6 address", "IPv6 prefix  [/64  subnet (SLAAC) ▼]", "IPv6 gateway", "IPv6 DNS"} {
+		if !strings.Contains(v, s) {
+			t.Fatalf("manual IPv6 lacks %q:\n%s", s, v)
+		}
+	}
+	press(t, w, "down")
+	typeText(t, w, "2001:db8::10")
+	press(t, w, "down", "enter") // the prefix list
+	if v := plain(w); p.sel == nil || !strings.Contains(v, "> /64   subnet (SLAAC)") {
+		t.Fatalf("prefix list:\n%s", v)
+	}
+	press(t, w, "up", "up", "enter")
+	if v := plain(w); !strings.Contains(v, "[/56  site ▼]") {
+		t.Fatalf("after choosing /56:\n%s", v)
+	}
+	press(t, w, "right", "right") // back to /64
+	press(t, w, "down")
+	typeText(t, w, "2001:db8:1::1") // not in the prefix
+	press(t, w, "down")
+	typeText(t, w, "2001:db8::53")
+	press(t, w, "down", "down", "enter") // Speed, Apply
+	if v := plain(w); p.mode != netForm || !strings.Contains(v, "IPv6 gateway 2001:db8:1::1 is not in 2001:db8::/64") {
+		t.Fatalf("gateway outside the prefix (mode %d):\n%s", p.mode, v)
+	}
+	press(t, w, "up", "up", "up")
+	for range "2001:db8:1::1" {
+		press(t, w, "backspace")
+	}
+	typeText(t, w, "fe80::1")
+	press(t, w, "down", "down", "down", "enter")
+	v = plain(w)
+	if p.mode != netOverview || !strings.Contains(v, "IPv6 static 2001:db8::10/64 via fe80::1") {
+		t.Fatalf("overview after Apply (mode %d):\n%s", p.mode, v)
+	}
+	if log := strings.Join(h.Changes(), "\n"); !strings.Contains(log, "ipv4.method auto ipv6.method manual ipv6.addresses 2001:db8::10/64 ipv6.gateway fe80::1 ipv6.dns 2001:db8::53 802-3-ethernet") {
+		t.Errorf("changes: %v", h.Changes())
+	}
+	press(t, w, "enter") // the form again: address and prefix split
+	if p.fInputs[nfAddress6].Value() != "2001:db8::10" || p.prefix6 != 64 {
+		t.Errorf("form again: address %q, prefix /%d", p.fInputs[nfAddress6].Value(), p.prefix6)
+	}
+}
+
+func TestNetworkIPv6Auto(t *testing.T) {
+	h := fakeHost()
+	w := newWizard(h)
+	show(w, pNetwork)
+	press(t, w, "enter")                         // edit eth0
+	press(t, w, "down", "down", "down", "right") // IPv6: auto
+	v := plain(w)
+	if !strings.Contains(v, "< auto (SLAAC) >") || !strings.Contains(v, "IPv6 DNS") || strings.Contains(v, "IPv6 address") {
+		t.Fatalf("auto IPv6 form:\n%s", v)
+	}
+	press(t, w, "down", "down", "down", "enter") // IPv6 DNS, Speed, Apply
+	v = plain(w)
+	// Too long for 80 columns: the gateway goes, its check stays
+	if !strings.Contains(v, "IPv6 auto fec0::5054:ff:fe12:3456/64 (ok)") {
+		t.Fatalf("overview:\n%s", v)
+	}
+	if log := strings.Join(h.Changes(), "\n"); !strings.Contains(log, "ipv4.method auto ipv6.method auto 802-3-ethernet") {
+		t.Errorf("changes: %v", h.Changes())
+	}
+	// DHCPv6 without an answer: "(no address)"
+	h.Outputs["ip -6 -o addr show dev eth0"] = ""
+	h.Outputs["ip -6 route show default dev eth0"] = ""
+	press(t, w, "enter", "down", "down", "down", "right", "down", "down", "down", "enter")
+	if v := plain(w); !strings.Contains(v, "IPv6 dhcp (no address)") {
+		t.Fatalf("DHCPv6 overview:\n%s", v)
+	}
+	if log := strings.Join(h.Changes(), "\n"); !strings.Contains(log, "ipv6.method dhcp") {
+		t.Errorf("changes: %v", h.Changes())
+	}
+}
+
+func TestSelectList(t *testing.T) {
+	s := newSelectList(masks4, "/32")
+	v := plainText(s.view(8))
+	if !strings.Contains(v, "> /32  255.255.255.255") || !strings.Contains(v, "▲") || strings.Contains(v, "▼") || strings.Count(v, "\n") != 9 {
+		t.Fatalf("at the end:\n%s", v)
+	}
+	key := func(k string) (*Item, bool) { return s.update(tea.KeyPressMsg{Code: keyCodes[k]}) }
+	for k, want := range map[string]int{"home": 0, "end": 24, "pgup": 16, "pgdown": 24} {
+		key(k)
+		if s.cursor != want {
+			t.Errorf("%s: cursor %d, want %d", k, s.cursor, want)
+		}
+	}
+	key("home")
+	if v := plainText(s.view(8)); !strings.Contains(v, "> /8 ") || strings.Contains(v, "▲") || !strings.Contains(v, "▼") {
+		t.Fatalf("at the start:\n%s", v)
+	}
+	if it, closed := key("down"); it != nil || closed {
+		t.Error("down closed the list")
+	}
+	if it, closed := key("enter"); !closed || it == nil || it.Value != "/9" {
+		t.Errorf("enter: %v %v", it, closed)
+	}
+	if it, closed := key("esc"); !closed || it != nil {
+		t.Errorf("esc: %v %v", it, closed)
+	}
+	// A short list shows all of it
+	if n := strings.Count(plainText(newSelectList(masks4[:3], "/9").view(8)), "\n"); n != 4 {
+		t.Errorf("short list: %d lines", n+1)
+	}
+	// overlay keeps the base around the box, and its size
+	if got := overlay("aaaa\nbbbb\ncccc", 1, 1, "XY"); got != "aaaa\nbXYb\ncccc" {
+		t.Errorf("overlay %q", got)
+	}
+	if got := overlay("aaaa\nbbbb\ncccc", 3, 5, "XY"); got != "aaaa\nbbbb\nccXY" {
+		t.Errorf("overlay moved in: %q", got)
+	}
+	if got := overlay("aaaa\nbbbb\ncccc", 1, 0, "   ", "X"); got != "aX\nbbbb\ncccc" {
+		t.Errorf("layers: %q", got)
+	}
+}
+
+// TestNetworkFormFits: the longest form (static IPv4, manual IPv6, an error)
+// fits an 80x25 console, and the open list doesn't change the box.
+func TestNetworkFormFits(t *testing.T) {
+	w := newWizard(fakeHost())
+	show(w, pNetwork)
+	p := netPage(w)
+	press(t, w, "enter", "down", "right")                                // IPv4 static
+	press(t, w, "down", "down", "down", "down", "down", "left")          // IPv6 manual
+	press(t, w, "down", "down", "down", "down", "down", "down", "enter") // Apply without addresses
+	v := plain(w)
+	if p.err == nil {
+		t.Fatalf("no error:\n%s", v)
+	}
+	for _, s := range []string{"Enabled", "Speed", "address: IPv4 address", "│ < Apply >", "< Cancel >"} {
+		if !strings.Contains(v, s) {
+			t.Errorf("form lacks %q:\n%s", s, v)
+		}
+	}
+	check := func(v string) []string {
+		t.Helper()
+		// The outer box: from the first ┌ to the last └ (the list has its own)
+		all := strings.Split(v, "\n")
+		first, last := -1, -1
+		for i, l := range all {
+			if strings.Contains(l, "┌") && first < 0 {
+				first = i
+			}
+			if strings.Contains(l, "└") {
+				last = i
+			}
+		}
+		box := all[first : last+1]
+		for _, l := range strings.Split(v, "\n") {
+			if lipgloss.Width(l) > 80 {
+				t.Errorf("line of %d cells: %q", lipgloss.Width(l), l)
+			}
+		}
+		for _, l := range box {
+			l = strings.TrimSpace(l)
+			if !strings.ContainsAny(l[:3], "│┌└") || !strings.ContainsAny(l[len(l)-3:], "│┐┘") || lipgloss.Width(l) != lipgloss.Width(strings.TrimSpace(box[0])) {
+				t.Errorf("box line %q", l)
+			}
+		}
+		return box
+	}
+	check(v)
+	// The list of the mask over the form: the box stays as it is (opening
+	// the list clears the error)
+	for range 9 {
+		press(t, w, "up")
+	}
+	if p.fFocus != nfMask {
+		t.Fatalf("focus %d, want the mask", p.fFocus)
+	}
+	press(t, w, "enter")
+	v = plain(w)
+	withList := check(v)
+	// The current entry on the mask's line
+	if !regexp.MustCompile(`> Mask        │> /24  255.255.255.0`).MatchString(v) {
+		t.Errorf("list not at the field:\n%s", v)
+	}
+	press(t, w, "esc")
+	if without := check(plain(w)); len(withList) != len(without) {
+		t.Errorf("box with the list: %d lines, without %d:\n%s", len(withList), len(without), v)
+	}
+	// The list sits right of the labels, the mask's label stays readable
+	if !regexp.MustCompile(`> Mask        [│┌└]`).MatchString(v) {
+		t.Errorf("mask label covered:\n%s", v)
 	}
 }
 
@@ -432,8 +677,11 @@ func TestListPagesSameSize(t *testing.T) {
 }
 
 // plain is the view without colours.
-func plain(w *Wizard) string {
-	return regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(view(w), "")
+func plain(w *Wizard) string { return plainText(view(w)) }
+
+// plainText is s without colours.
+func plainText(s string) string {
+	return regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(s, "")
 }
 
 func TestStepNames(t *testing.T) {
