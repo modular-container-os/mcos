@@ -109,9 +109,9 @@ variables, screenshots and logs.
 
 | Driver | Use | Example |
 | --- | --- | --- |
-| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.12.6.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
-| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.12.6.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
-| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.12.6.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
+| `tests/gfx_steps.py` | Graphical console: type keys, take screenshots (installer, first boot) | `tests/gfx_steps.py t1 --iso mkosi.output/mcos-0.12.7.iso --disk disk.raw wait:30 key:ret wait:20 shot:installer` |
+| `tests/serial_session.py` | Serial console of an installed disk (first boot done): log in, run commands, swap the ISO, reboot | `tests/serial_session.py t1 --disk disk.raw login:admin:secret iso:mkosi.output/mcos-0.12.7.iso "cmd:mcos-update --yes" "cmd:mcos-update --status"` |
+| `tests/initrd_debug.py` | Boot ISO + disk via "Boot from hard disk" and run commands in the initrd debug shell | `tests/initrd_debug.py t1 mkosi.output/mcos-0.12.7.iso disk.raw "lsblk -o NAME,PARTLABEL"` |
 
 The text UIs have unit tests (`cd tui && go test ./...`). Without touching the machine,
 `go run ./cmd/mcos-tui select-disk --exclude /dev/sdb --lsblk-json

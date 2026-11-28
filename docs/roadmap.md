@@ -39,13 +39,20 @@ padding, ISO 9660 volume size).
   `mcos-tui select-disk` (`tui/`, Go with Bubble Tea): the disks with what is on
   them, and a confirmation that lists the disk's partitions and an installed MCOS
   version. If mcos-tui fails, the installer falls back to the old `dialog` question.
+  The install itself runs in the background, shown by `mcos-tui progress`: the
+  current step with a spinner, then a 10 second countdown to the reboot, or on
+  failure the end of the log with Try again (back to the disk question), Reboot
+  and Shell. mcos-tui only reads the log and the exit code; if it fails, the
+  output is shown as text.
 - The first boot of the installed system (`mcos-firstboot.service`) is
   `mcos-config firstboot` (`tui/cmd/mcos-config`, since 0.12.0; it replaced the
   `dialog` scripts `firstboot`, `console-setup` and `ntp-test`). Its pages
   (`tui/internal/config`): keyboard layout (applied at once), language (about 60
   Latin-script locales), timezone, host name, network (the ethernet devices get
   DHCP profiles when the page opens; each can be changed and applied on its
-  own: on/off, DHCP or static IPv4, DNS, speed/duplex, through nmcli; IPv6 off),
+  own: on/off, DHCP or static IPv4 with the mask from a list, DNS,
+  speed/duplex, and IPv6 off (default), auto (SLAAC), DHCPv6 or manual with the
+  prefix from a list and its own DNS, through nmcli),
   NTP server (with an SNTP check) and the administrator user. root is locked;
   the administrator has passwordless `sudo`. The lists describe their entries:
   keymaps from xkeyboard-config's `base.lst` and languages in their own names
